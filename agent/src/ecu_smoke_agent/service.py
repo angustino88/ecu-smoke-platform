@@ -57,6 +57,10 @@ class Agent:
                 self.stop.wait(pause)
                 pause = min(pause * 2, 30)
                 continue
+            except Refused as error:  # for example, another PC is now the agent of this bench
+                log.error("The server gives no work: %s", error)
+                self.stop.wait(30)
+                continue
             if lease:
                 self.execute(lease)
 
@@ -237,7 +241,7 @@ class _Run:
                 files = [self.folder / "report.html", self.folder / "worker.log"]
                 for file in [*files, *self.folder.glob("*.blf")]:
                     if file.exists() and file.stat().st_size:
-                        self.client.upload(self.lease, file)
+                        self._upload(file)
                 outcome = json.loads((self.folder / "outcome.json").read_text("utf-8"))
                 self.client.finish(self.lease, outcome)
                 break
@@ -250,6 +254,15 @@ class _Run:
                     return  # the next start of the agent sends it
                 pause = min(pause * 2, 30)
         shutil.rmtree(self.folder, ignore_errors=True)
+
+    def _upload(self, file: Path) -> None:
+        """The result is more important than a file that is too large."""
+        try:
+            self.client.upload(self.lease, file)
+        except Refused as error:
+            if error.status in (401, 403, 404):
+                raise
+            log.error("The server does not take %s: %s", file.name, error)
 
 
 def _sha256(path: Path) -> str:

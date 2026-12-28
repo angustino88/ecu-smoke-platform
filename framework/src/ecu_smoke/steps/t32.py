@@ -108,8 +108,9 @@ class T32Script(_Debugger):
     slow = True
 
     def check(self, project, databases):
-        if not project.path(self.script).is_file():
-            raise SpecError(f"there is no script {self.script}")
+        path = project.path(self.script).resolve()
+        if not (path.is_relative_to(project.folder.resolve()) and path.is_file()):
+            raise SpecError(f"there is no script {self.script} in the folder of the project")
 
     def run(self, ctx: Context):
         script = ctx.project.path(self.script)

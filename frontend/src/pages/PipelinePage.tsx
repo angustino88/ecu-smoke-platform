@@ -69,7 +69,7 @@ function Editor({ pipeline }: { pipeline?: Pipeline }) {
     </div>
     {asText ? <YamlBox label="Pipeline as YAML" value={content} onChange={change} /> : <fieldset disabled={!canEdit}>
       <div className="grid">
-        {!pipeline && <Field label="Name"><input autoFocus maxLength={60} value={name} onChange={(event) => { setName(event.target.value); setChanged(true) }} /></Field>}
+        {!pipeline && <Field label="Name"><input autoFocus maxLength={60} value={name} onChange={(event) => { setName(event.target.value.replace(/[/\\]/g, '-')); setChanged(true) }} /></Field>}
         <Field label="Description"><input value={content.description ?? ''} onChange={(event) => change({ ...content, description: event.target.value })} /></Field>
       </div>
       <Variables value={content.variables ?? {}} onChange={(variables) => change({ ...content, variables })} />

@@ -1,16 +1,43 @@
 # ECU smoke test platform
 
 Tests ECU software on real benches: flashes a finished build, controls power, simulates the CAN bus,
-talks UDS, reads and writes variables with TRACE32, and reports the result.
+talks UDS, reads and writes variables with TRACE32, and reports the result. People design tests and pipelines on a
+web page. Agents on the bench PCs run them.
 
 | Folder | Content |
 |---|---|
 | `framework/` | Python package `ecu-smoke`: hardware access, steps, test engine, reports, simulation |
-| `docs/` | How it is built, how to write tests, how to add steps and drivers |
+| `agent/` | Python package `ecu-smoke-agent`: runs on the PC of a bench and gets its work from the server |
+| `backend/` | Server: queue, times, builds, tests, results (FastAPI, PostgreSQL 18, Redis 8) |
+| `frontend/` | Web page (React) |
+| `infra/`, `docker-compose.yml` | Starts the server |
+| `docs/` | See below |
+
+| Guide | For |
+|---|---|
+| [web.md](docs/web.md) | People who test |
+| [writing-tests.md](docs/writing-tests.md), [steps.md](docs/steps.md) | People who write tests |
+| [server.md](docs/server.md), [bench-setup.md](docs/bench-setup.md) | People who run the server or a bench |
+| [architecture.md](docs/architecture.md), [extending.md](docs/extending.md) | Developers |
 
 The tests, the project data and the bench files are in the repository `ecu-smoke-assets`.
 
-## Try it without hardware
+## Try the server without hardware
+
+```
+cp .env.example .env       # POSTGRES_PASSWORD, DEV_LOGIN=true, ASSETS_PATH=../ecu-smoke-assets
+docker compose up --build -d
+```
+
+Open http://localhost:8080. On the page **Benches**, set up the agent of the bench `simulation`, on this PC:
+
+```
+pip install -e framework -e agent
+ecu-smoke-agent register --server http://localhost:8080 --token <token>
+ecu-smoke-agent run
+```
+
+## Try only the framework
 
 ```
 pip install -e "framework[dev]"
@@ -34,6 +61,7 @@ ecu-smoke run -t platform -p project.yaml -b bench.yaml --level smoke
 
 | Command | What it does |
 |---|---|
+| `pipeline` | Runs a pipeline file |
 | `run` | Runs tests. Writes `report.html`, `result.json` and one bus log (BLF) for each bus |
 | `validate` | Checks all files and names what is missing, without a bench |
 | `check` | Connects to each device and asks who it is |
@@ -46,9 +74,17 @@ ecu-smoke run -t platform -p project.yaml -b bench.yaml --level smoke
 ## Develop
 
 ```
-cd framework
-ruff check . && ruff format --check .
-pytest
+pip install -e "framework[dev]" -e "agent[dev]" -e "backend[dev]"
+cd framework && pytest     # also in agent/
+cd backend && pytest       # needs PostgreSQL, see TEST_DATABASE_URL in tests/conftest.py
+cd frontend && npm install && npm test && npm run dev
 ```
+
+`npm run dev` needs a server on port 8000: `alembic upgrade head`, then `uvicorn app.main:app` in `backend`,
+with `DEV_LOGIN=true`, `COOKIE_SECURE=false`, `DATABASE_URL` and `ASSETS_REPOSITORY`. Without Celery, the server does
+the background jobs itself.
+
+After a change of the dependencies of the server:
+`uv pip compile pyproject.toml --python-version 3.14 --no-emit-package ecu-smoke --no-header -o requirements.lock`
 
 Not tested yet: everything that needs real hardware. See `docs/architecture.md`, **What was tested**.

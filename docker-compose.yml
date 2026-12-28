@@ -75,7 +75,7 @@ services:
     command: ["python", "-m", "celery", "-A", "app.jobs.celery", "worker", "-c", "2", "-l", "info"]
     depends_on: *after-migration
 
-  beat: # once a minute
+  beat: # every 20 seconds
     <<: *backend
     command: ["python", "-m", "celery", "-A", "app.jobs.celery", "beat", "-s", "/tmp/beat", "-l", "info"]
     depends_on: *after-migration

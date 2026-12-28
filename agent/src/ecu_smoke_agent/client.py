@@ -19,6 +19,14 @@ class Refused(Exception):
         self.status = status
 
 
+def _check(response: httpx.Response) -> None:
+    if response.status_code >= 500 or response.status_code == 429:  # it may work again later
+        raise Offline(f"status {response.status_code}")
+    if response.is_redirect:
+        place = response.headers.get("location", "another address")
+        raise Refused(response.status_code, f"the server is now at {place}. Register again")
+
+
 class Client:
     def __init__(self, server: str, token: str = "") -> None:
         # The certificates of Windows, where the company adds its own
@@ -34,8 +42,7 @@ class Client:
             response = self._http.request(method, path, headers=headers, **options)
         except httpx.TransportError as error:
             raise Offline(f"{type(error).__name__}: {error}") from error
-        if response.status_code in (502, 503, 504):  # the server starts again
-            raise Offline(f"status {response.status_code}")
+        _check(response)
         if response.is_error:
             try:
                 message = str(response.json()["detail"])
@@ -64,6 +71,7 @@ class Client:
         path = f"/runs/{run['run']}/{what}"
         try:
             with self._http.stream("GET", path, headers=headers, timeout=120) as response:
+                _check(response)
                 if response.is_error:
                     raise Refused(response.status_code, f"{what}: status {response.status_code}")
                 with part.open("wb") as file:

@@ -309,3 +309,34 @@ def test_variables_of_an_elf_file(tmp_path):
     assert builds.variables(tmp_path / "a.elf") == {"DoorCtrl_State", "Motor_Current"}
     (tmp_path / "b.elf").write_bytes(b"not an ELF file")
     assert builds.variables(tmp_path / "b.elf") == set()
+
+
+def test_no_run_starts_twice(tester, database):
+    from concurrent.futures import ThreadPoolExecutor
+
+    steps = [{"wait": "1ms"}]
+    wanted = {
+        tester.call("POST", "/runs", kind="try", project="demo", steps=steps)["id"]
+        for _ in range(12)
+    }
+
+    def work(bench: str) -> list[int]:
+        done = []
+        while found := _lease(database, bench):
+            done.append(found[0])
+            with database() as s:
+                runs.finish(s, s.get(Run, found[0]), {"verdict": "passed"})
+        return done
+
+    with ThreadPoolExecutor() as pool:
+        first, second = pool.map(work, ["sim", "small"])
+    assert first and second
+    assert sorted(first + second) == sorted(wanted)
+
+
+def test_scripts_only_come_from_the_project(tester):
+    for script in ("/etc/passwd", "../../platform/set.yaml"):
+        steps = [{"t32.script": {"script": script}}]
+        body = {"content": {"title": "t", "steps": steps}}
+        answer = tester.call("PUT", "/projects/demo/tests/X-001", 422, **body)
+        assert "in the folder of the project" in answer["detail"]

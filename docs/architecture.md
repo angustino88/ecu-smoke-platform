@@ -13,6 +13,10 @@ project, bench    ──> engine/   plan: fills in project data, checks every st
 simulation/           an ECU, a power supply and a relay module without hardware
 ```
 
+This is the framework. It also works alone, with the command `ecu-smoke`. The server uses the same code to check
+tests and pipelines, and the agent uses it to run them, so all three always agree. See [server.md](server.md) for the
+way of a run from the page to the bench.
+
 ## Verdicts
 
 | Verdict | Meaning |
@@ -53,5 +57,6 @@ messages must be measured on the real bench before narrow limits are used.
 | Steps, planner, engine, reports, CAN, ISO-TP, UDS | Automatic tests on the simulated ECU |
 | SCPI driver and DP832 profile | Against a simulated DP832 with the commands of its manual |
 | Serial relay driver | Against a simulated module |
+| Server, agent | Automatic tests with PostgreSQL 18, a real agent process and the simulated ECU: network loss, crash, cancel, questions |
 | TRACE32, Vector, NI-DAQmx, SSH, seed-to-key DLL | **Not yet.** Written from the documentation of their libraries |
 | Windows | Only in CI, without hardware |

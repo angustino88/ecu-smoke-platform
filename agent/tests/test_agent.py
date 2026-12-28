@@ -7,11 +7,12 @@ import tarfile
 import threading
 from pathlib import Path
 
+import httpx
 import pytest
 import yaml
 
 from ecu_smoke_agent import service
-from ecu_smoke_agent.client import Offline, Refused
+from ecu_smoke_agent.client import Client, Offline, Refused
 from ecu_smoke_agent.service import Agent
 
 BENCH = {
@@ -32,6 +33,7 @@ class Server:
         self.gone = False
         self.cancel = False
         self.build = HEX
+        self.too_large = False
 
     def _reach(self) -> None:
         if self.offline > 0:
@@ -67,6 +69,8 @@ class Server:
 
     def upload(self, run, file: Path):
         self._reach()
+        if self.too_large:
+            raise Refused(413, "too large")
         self.files[file.name] = file.read_bytes()
 
     def finish(self, run, outcome):
@@ -170,3 +174,44 @@ def test_after_a_restart_of_the_pc(server, agent, finished):
     outcome = server.outcomes[0]
     assert outcome["verdict"] == ("passed" if finished else "error")
     assert outcome.get("unsafe", False) is not finished
+
+
+def test_a_file_that_is_too_large_does_not_lose_the_result(server, agent):
+    server.too_large = True
+    agent.execute(lease([{"wait": "1ms"}]))
+    assert server.outcomes[0]["verdict"] == "passed"
+
+
+@pytest.mark.parametrize(
+    ("status", "kind"),
+    [(500, Offline), (503, Offline), (429, Offline), (401, Refused), (301, Refused)],
+)
+def test_answers_of_the_server(status, kind, tmp_path):
+    client = Client("http://server")
+    answer = httpx.Response(status, headers={"location": "https://server/"})
+    client._http = httpx.Client(
+        base_url="http://server", transport=httpx.MockTransport(lambda _: answer)
+    )
+    with pytest.raises(kind):
+        client.lease({})
+    with pytest.raises(kind):
+        client.download({"run": 1, "token": "t"}, "assets", tmp_path / "file")
+
+
+@pytest.mark.parametrize("error", [Offline("no cable"), Refused(401, "not registered")])
+def test_the_agent_waits_when_it_gets_no_work(agent, monkeypatch, error):
+    asked, waited = [], []
+
+    def lease(info):
+        asked.append(info)
+        raise error
+
+    def wait(seconds):
+        waited.append(seconds)
+        if len(waited) == 3:
+            agent.stop.set()
+
+    monkeypatch.setattr(agent.client, "lease", lease, raising=False)
+    monkeypatch.setattr(agent.stop, "wait", wait)
+    agent.loop()
+    assert len(asked) == 3 and min(waited) >= 1

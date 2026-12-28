@@ -23,7 +23,7 @@ celery.conf.update(
     task_ignore_result=True,
     task_acks_late=True,
     broker_connection_retry_on_startup=True,
-    beat_schedule={"tick": {"task": "tick", "schedule": 60.0, "options": {"expires": 50}}},
+    beat_schedule={"tick": {"task": "tick", "schedule": 20.0, "options": {"expires": 15}}},
 )
 
 
@@ -35,7 +35,7 @@ def index_build(build_id: int) -> None:
 
 @celery.task(name="tick")
 def tick() -> None:
-    """Once a minute"""
+    """Every 20 seconds"""
     for part in (_first_assets, runs.start_due, runs.give_up_lost, runs.tidy, _forget_logins):
         try:
             with session_scope() as s:
