@@ -89,6 +89,10 @@ def capabilities(bench: BenchConfig) -> set[str]:
     return found
 
 
+def load_databases(project: Project) -> dict[str, Database]:
+    return {name: Database(bus, project.path(bus.database)) for name, bus in project.buses.items()}
+
+
 @dataclass
 class PlannedStage:
     stage: Stage
@@ -99,13 +103,17 @@ class PlannedStage:
 
 
 class Planner:
-    def __init__(self, tests: TestSet, project: Project, build: dict[str, Any] | None = None):
+    def __init__(
+        self,
+        tests: TestSet,
+        project: Project,
+        build: dict[str, Any] | None = None,
+        databases: dict[str, Database] | None = None,  # already loaded, large files take long
+    ):
         self.tests = tests
         self.project = project
         self._in_pipeline = False
-        self.databases = {
-            name: Database(bus, project.path(bus.database)) for name, bus in project.buses.items()
-        }
+        self.databases = load_databases(project) if databases is None else databases
         self._scope = project.values | {"build": project.build | (build or {})}
 
     def rows(self, name: str) -> list[dict[str, Any]]:

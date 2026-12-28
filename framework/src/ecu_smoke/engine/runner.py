@@ -83,7 +83,7 @@ class Runner:
                     self._stage(planned, stage, result)
                     canceled = stage.verdict == "canceled"
                     good = good and stage.verdict == "passed"
-                self._emit("stage_finished", {"stage": stage.id} | _short(stage))
+                self._emit("stage_finished", _short(stage))
         return result
 
     @contextmanager
@@ -169,7 +169,7 @@ class Runner:
             elif stop:
                 test.verdict, test.reason = stop_verdict, stop
             else:
-                self._emit("test_started", {"test": item.key, "title": test.title})
+                self._emit("test_started", _short(test))
                 self._test(item, test)
                 if test.verdict == "canceled":
                     stop, stop_verdict = test.reason, "canceled"
@@ -223,6 +223,7 @@ class Runner:
                     title = StepResult(step.name, step.text[0] + count, "", depth, phase, "passed")
                     title.start = round(time.monotonic() - self._start, 3)
                     test.steps.append(title)
+                    self._emit("step", _place(test) | vars(title) | {"verdict": ""})
                     try:
                         self._steps(step.children, test, phase, depth + 1)
                     except Exception as error:
@@ -254,10 +255,16 @@ class Runner:
             result.start = round(start - self._start, 3)
             result.duration = round(time.monotonic() - start, 3)
             result.log = list(self._lines)
-            key = f"{test.id}[{test.row}]" if test.row else test.id
-            self._emit("step", {"test": key} | vars(result))
+            self._emit("step", _place(test) | vars(result))
 
 
 def _short(test: Result) -> dict[str, Any]:
     data = {k: v for k, v in vars(test).items() if k != "steps"}
-    return data | {"test": f"{test.id}[{test.row}]" if test.row else test.id}
+    return data | _place(test)
+
+
+def _place(test: Result) -> dict[str, str]:
+    """Where an event belongs to"""
+    if isinstance(test, StageResult):
+        return {"stage": test.id}
+    return {"test": f"{test.id}[{test.row}]" if test.row else test.id, "stage": test.stage}
