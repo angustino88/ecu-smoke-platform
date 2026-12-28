@@ -1,0 +1,266 @@
+"""Decides before the run what can run: fills in the project data and checks every step."""
+
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+from pydantic import ValidationError
+
+from ecu_smoke.can.database import Database
+from ecu_smoke.errors import NotSetUp, SpecError
+from ecu_smoke.spec.files import TestSet, problems
+from ecu_smoke.spec.models import BenchConfig, ListSource, Project, TestCase
+from ecu_smoke.spec.variables import has_saved, resolve
+from ecu_smoke.steps import Step, steps
+
+type Status = Literal["ready", "not set up", "skipped", "invalid"]
+MAX_DEPTH = 10
+
+
+@dataclass
+class PlannedStep:
+    name: str
+    args: dict[str, Any]
+    model: Step | None = None  # None: `${saved...}` is only known in the run
+    children: list[PlannedStep] = field(default_factory=list)
+    times: int = 1
+
+    @property
+    def text(self) -> tuple[str, str]:
+        return steps()[self.name].text(self.args)
+
+
+@dataclass
+class PlannedTest:
+    test: TestCase
+    row: str = ""
+    status: Status = "ready"
+    reason: str = ""
+    setup: list[PlannedStep] = field(default_factory=list)
+    steps: list[PlannedStep] = field(default_factory=list)
+    teardown: list[PlannedStep] = field(default_factory=list)
+    needs: set[str] = field(default_factory=set)
+
+    @property
+    def key(self) -> str:
+        return f"{self.test.id}[{self.row}]" if self.row else self.test.id
+
+
+def split_step(raw: Any) -> tuple[str, dict[str, Any]]:
+    """Name and fields of `- name: {...}`, `- name: value` or `- name`"""
+    if isinstance(raw, str):
+        raw = {raw: None}
+    if not isinstance(raw, dict) or len(raw) != 1:
+        raise SpecError(f"a step has one name and its fields: `- wait: 1s`, but found {raw}")
+    name, args = next(iter(raw.items()))
+    if name == "use":
+        return name, args if isinstance(args, dict) else {"block": args}
+    cls = steps().get(name)
+    if not cls:
+        from difflib import get_close_matches
+
+        near = get_close_matches(str(name), steps(), 1)
+        raise SpecError(f"there is no step {name}" + (f". Did you mean {near[0]}?" if near else ""))
+    if args is None:
+        return name, {}
+    if isinstance(args, dict):
+        return name, args
+    if not cls.short:
+        raise SpecError(f"{name} needs fields: `{name}: {{{next(iter(cls.model_fields))}: ...}}`")
+    return name, {cls.short: args}
+
+
+def capabilities(bench: BenchConfig) -> set[str]:
+    """What a bench has, in the words of `Step.needs`"""
+    from ecu_smoke.drivers.base import drivers
+
+    found = {f"bus:{name}" for name in bench.buses} | {f"rail:{name}" for name in bench.rails}
+    if bench.rails:
+        found.add("power")
+    for name, settings in bench.devices.items():
+        cls = drivers().get(settings.get("driver", ""))
+        kind = cls.kind if cls else ""
+        found |= {f"line:{line}" for line in settings.get("lines", {})}
+        if kind == "debugger":
+            found.add("debugger")
+        elif kind == "remote":
+            found.add(f"remote:{name}")
+    return found
+
+
+class Planner:
+    def __init__(self, tests: TestSet, project: Project, build: dict[str, Any] | None = None):
+        self.tests = tests
+        self.project = project
+        self.databases = {
+            name: Database(bus, project.path(bus.database)) for name, bus in project.buses.items()
+        }
+        self._scope = project.values | {"build": project.build | (build or {})}
+
+    def rows(self, name: str) -> list[dict[str, Any]]:
+        source = self.project.lists.get(name)
+        if isinstance(source, ListSource):
+            source = self._from_database(source)
+        if not source:
+            raise NotSetUp(
+                f"the project has no list `{name}`" if source is None else f"{name}: empty"
+            )
+        return source
+
+    def _from_database(self, source: ListSource) -> list[dict[str, Any]]:
+        if source.from_bus not in self.databases:
+            raise SpecError(f"the project has no bus {source.from_bus}")
+        database = self.databases[source.from_bus]
+        messages = database.sent if source.direction == "sent" else database.received
+        return [
+            {
+                "name": m.name,
+                "message": m.name,
+                "bus": source.from_bus,
+                "cycle": f"{m.cycle_time}ms",
+            }
+            for m in messages
+            if m.cycle_time
+            and m.name not in source.leave_out
+            and (not source.protected or m.name in database.config.protection)
+        ]
+
+    # ---- Tests
+
+    def plan(
+        self,
+        bench: BenchConfig | None = None,
+        level: Literal["smoke", "full"] = "full",
+        only: Iterable[str] = (),
+    ) -> list[PlannedTest]:
+        """`only`: components or test IDs"""
+        wanted, result = set(only), []
+        unknown = wanted - set(self.tests.tests) - {t.component for t in self.tests.tests.values()}
+        if unknown:
+            raise SpecError(f"there is no test or component {', '.join(sorted(unknown))}")
+        gates = self.tests.gates
+        ordered = sorted(self.tests.tests.values(), key=lambda t: t.component not in gates)
+        for test in ordered:
+            if wanted and not {test.id, test.component} & wanted:
+                continue
+            if (
+                self.project.components is not None
+                and test.component not in self.project.components
+            ):
+                if test.component in {c for i in self.tests.info for c in i.components}:
+                    continue
+            result += self._test(test, level)
+        if bench:
+            has = capabilities(bench)
+            for planned in result:
+                missing = planned.needs - has
+                if planned.status == "ready" and missing:
+                    planned.status = "not set up"
+                    planned.reason = f"the bench has no {', '.join(sorted(missing))}"
+        return result
+
+    def _test(self, test: TestCase, level: str) -> list[PlannedTest]:
+        if level == "smoke" and test.level != "smoke" and not test.smoke_if:
+            return []
+        if reason := self.project.skip.get(test.id):
+            return [PlannedTest(test, status="skipped", reason=reason)]
+        if not test.for_each:
+            return [self._one(test, {})]
+        try:
+            rows = self.rows(test.for_each)
+        except NotSetUp as error:
+            return [PlannedTest(test, status="not set up", reason=str(error))]
+        except SpecError as error:
+            return [PlannedTest(test, status="invalid", reason=str(error))]
+        if level == "smoke" and test.level != "smoke":
+            rows = [row for row in rows if row.get(test.smoke_if)]
+        return [self._one(test, row, number) for number, row in enumerate(rows, 1)]
+
+    def _one(self, test: TestCase, row: dict[str, Any], number: int = 0) -> PlannedTest:
+        planned = PlannedTest(test, str(row.get("name", number)) if row else "")
+        scope = self._scope | {"row": row}
+        try:
+            first = self._steps(self.tests.before.get(test.id, []), scope, planned.needs, "before")
+            planned.setup = first + self._steps(test.setup, scope, planned.needs, "setup")
+            planned.steps = self._steps(test.steps, scope, planned.needs, "steps")
+            planned.teardown = self._steps(test.teardown, scope, planned.needs, "teardown")
+        except NotSetUp as error:
+            reason = str(error).replace("row.", f"{test.for_each}.", 1)
+            planned.status, planned.reason = "not set up", reason
+        except SpecError as error:
+            planned.status, planned.reason = "invalid", str(error)
+        return planned
+
+    # ---- Steps
+
+    def _steps(
+        self, raw_steps: Any, scope: dict[str, Any], needs: set[str], place: str, depth: int = 0
+    ) -> list[PlannedStep]:
+        if not isinstance(raw_steps, list):
+            raise SpecError(f"{place}: expected a list of steps")
+        if depth > MAX_DEPTH:
+            raise SpecError(f"{place}: blocks use each other in a circle")
+        result = []
+        for number, raw in enumerate(raw_steps, 1):
+            here = f"{place}[{number}]"
+            try:
+                result.append(self._step(raw, scope, needs, here, depth))
+            except NotSetUp:
+                raise
+            except SpecError as error:
+                text = str(error)
+                raise SpecError(text if text.startswith(place) else f"{here}: {text}") from error
+        return result
+
+    def _step(self, raw, scope, needs, here: str, depth: int) -> PlannedStep:
+        name, args = split_step(raw)
+        if name == "use":
+            return self._block(args, scope, needs, here, depth)
+        if name in ("group", "repeat"):
+            outer = resolve({k: v for k, v in args.items() if k != "steps"}, scope)
+            inner = args.get("steps")
+            if isinstance(inner, str):  # `steps: ${row.inject}`
+                inner = resolve(inner, scope)
+            model = validate(name, outer | {"steps": inner})
+            if name == "repeat":
+                outer["times"] = model.times
+            return PlannedStep(
+                name,
+                outer,
+                model,
+                self._steps(inner, scope, needs, f"{here}.{name}", depth + 1),
+                getattr(model, "times", 1),
+            )
+        args = resolve(args, scope)
+        if has_saved(args):
+            unknown = set(args) - set(steps()[name].model_fields)
+            if unknown:
+                raise SpecError(f"{name}: unknown field {', '.join(sorted(unknown))}")
+            return PlannedStep(name, args)
+        model = validate(name, args)
+        needs |= model.needs(self.project)
+        model.check(self.project, self.databases)
+        return PlannedStep(name, args, model)
+
+    def _block(self, args, scope, needs, here: str, depth: int) -> PlannedStep:
+        block_name = args.get("block")
+        block = self.tests.blocks.get(block_name)
+        if not block:
+            raise SpecError(f"there is no block {block_name}")
+        given = {k: v for k, v in args.items() if k != "block"}
+        if unknown := set(given) - set(block.inputs):
+            raise SpecError(f"block {block_name} has no input {', '.join(sorted(unknown))}")
+        inputs = block.inputs | resolve(given, scope)
+        if missing := [k for k, v in inputs.items() if v is None]:
+            raise SpecError(f"block {block_name} needs {', '.join(missing)}")
+        inner = scope | {"input": resolve(inputs, scope)}
+        children = self._steps(block.steps, inner, needs, f"{here}.{block_name}", depth + 1)
+        title = resolve(block.description or block_name, inner)
+        return PlannedStep("group", {"title": title}, None, children)
+
+
+def validate(name: str, args: dict[str, Any]) -> Step:
+    try:
+        return steps()[name].model_validate(args)
+    except ValidationError as error:
+        raise SpecError(f"{name}: {problems(error)}") from error

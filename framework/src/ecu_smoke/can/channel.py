@@ -1,0 +1,183 @@
+"""One CAN bus: sends, watches and records. Only one object opens the CAN interface."""
+
+import statistics
+import threading
+import time
+from collections import defaultdict, deque
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import can
+
+from ecu_smoke.can.database import Database
+from ecu_smoke.can.restbus import Restbus
+from ecu_smoke.errors import BenchError, CheckFailed
+from ecu_smoke.spec.models import BenchBus
+
+
+@dataclass(frozen=True)
+class Frame:
+    time: float  # of the CAN interface, for cycle times
+    seen: float  # of this PC, to compare with "now"
+    data: bytes
+
+
+class _Monitor(can.Listener):
+    def __init__(self) -> None:
+        self.changed = threading.Condition()
+        self.frames: dict[int, deque[Frame]] = defaultdict(lambda: deque(maxlen=2000))
+
+    def on_message_received(self, msg: can.Message) -> None:
+        if msg.is_error_frame or msg.is_remote_frame or not msg.is_rx:
+            return
+        with self.changed:
+            self.frames[msg.arbitration_id].append(
+                Frame(msg.timestamp, time.monotonic(), bytes(msg.data))
+            )
+            self.changed.notify_all()
+
+    def on_error(self, exc: Exception) -> None:
+        """The notifier ends then. `CanChannel.restart` opens the bus again."""
+
+
+class _LogWriter(can.Listener):
+    """A notifier that stops also closes its listeners, but the log has to survive a restart."""
+
+    def __init__(self, path: Path) -> None:
+        self._writer = can.Logger(path)
+
+    def on_message_received(self, msg: can.Message) -> None:
+        self._writer(msg)
+
+    def stop(self) -> None: ...
+
+    def close(self) -> None:
+        self._writer.stop()
+
+
+class CanChannel:
+    def __init__(
+        self, name: str, config: BenchBus, database: Database | None, log: Path | None = None
+    ) -> None:
+        self.name = name
+        self.config = config
+        self.database = database
+        self._log_path = log
+        self._log: _LogWriter | None = None
+        self._monitor = _Monitor()
+        self.bus: can.BusABC
+        self.notifier: can.Notifier
+        self.restbus: Restbus | None = None
+        self.on_restart: list = []
+
+    def open(self) -> None:
+        if self._log_path:
+            self._log = _LogWriter(self._log_path)
+        self._open_bus()
+        if self.database:
+            self.restbus = Restbus(self.database, self.bus)
+
+    def _open_bus(self) -> None:
+        config = self.config
+        fd = {"fd": True, "data_bitrate": config.data_bitrate} if config.fd else {}
+        try:
+            self.bus = can.Bus(
+                interface=config.interface,
+                channel=config.channel,
+                bitrate=config.bitrate,
+                receive_own_messages=True,  # so that the log has both directions
+                **fd,
+                **config.options,
+            )
+        except Exception as error:  # each interface of python-can raises its own types
+            raise BenchError(f"CAN bus {self.name}: cannot open {config.interface}: {error}") from (
+                error
+            )
+        listeners = [self._monitor, *([self._log] if self._log else [])]
+        self.notifier = can.Notifier(self.bus, listeners, timeout=0.05)
+
+    def restart(self) -> None:
+        """After a bus-off, which can also stop the interface of the PC."""
+        self.notifier.stop()
+        self.bus.shutdown()
+        self._open_bus()
+        if self.restbus:
+            self.restbus.bus = self.bus
+        for action in self.on_restart:
+            action()
+
+    def close(self) -> None:
+        if self.restbus:
+            self.restbus.stop()
+        self.notifier.stop()
+        self.bus.shutdown()
+        if self._log:
+            self._log.close()
+
+    def identify(self) -> str:
+        return f"CAN {self.bus.channel_info}"
+
+    def check(self) -> None:
+        """Raises BenchError if the PC no longer receives, so that nobody blames the ECU."""
+        if self.notifier.exception:
+            raise BenchError(f"CAN bus {self.name} stopped receiving: {self.notifier.exception}")
+
+    # ---- Send
+
+    def send(self, can_id: int, data: bytes, extended: bool = False) -> None:
+        try:
+            self.bus.send(
+                can.Message(
+                    arbitration_id=can_id, data=data, is_extended_id=extended, is_fd=self.config.fd
+                )
+            )
+        except can.CanError as error:
+            raise BenchError(f"CAN bus {self.name}: cannot send 0x{can_id:X}: {error}") from error
+
+    # ---- Watch
+
+    def _definition(self, message: str):
+        if not self.database:
+            raise BenchError(f"CAN bus {self.name} has no database in the project")
+        return self.database.message(message)
+
+    def frames(self, message: str, since: float) -> list[Frame]:
+        """What the ECU has sent since this moment of `time.monotonic()`."""
+        self.check()
+        can_id = self._definition(message).frame_id
+        with self._monitor.changed:
+            return [f for f in self._monitor.frames[can_id] if f.seen >= since]
+
+    def wait_for_frame(self, message: str, since: float, timeout: float) -> Frame | None:
+        can_id = self._definition(message).frame_id
+        end = time.monotonic() + timeout
+        self.check()
+        with self._monitor.changed:
+            while True:
+                frames = self._monitor.frames[can_id]
+                if frames and frames[-1].seen >= since:
+                    return next(f for f in frames if f.seen >= since)
+                if (left := end - time.monotonic()) <= 0:
+                    return None
+                self._monitor.changed.wait(left)
+
+    def decode(self, message: str, data: bytes) -> dict[str, Any]:
+        definition = self._definition(message)
+        if len(data) != definition.length:
+            raise CheckFailed(f"{message} has {len(data)} bytes, expected {definition.length}")
+        return definition.decode(data, decode_choices=False)
+
+    def last_seen(self) -> float:
+        """When the ECU has last sent any of its messages, as `time.monotonic()`."""
+        self.check()
+        ids = {m.frame_id for m in self.database.sent} if self.database else set()
+        with self._monitor.changed:
+            seen = [f[-1].seen for i, f in self._monitor.frames.items() if i in ids and f]
+        return max(seen, default=float("-inf"))
+
+    @staticmethod
+    def cycle(frames: list[Frame]) -> tuple[float, float, float]:
+        """Mean, shortest and longest distance in seconds."""
+        gaps = [b.time - a.time for a, b in zip(frames, frames[1:], strict=False)]
+        return statistics.fmean(gaps), min(gaps), max(gaps)

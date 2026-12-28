@@ -1,0 +1,35 @@
+VERSION "1.0"
+
+NS_ :
+
+BS_:
+
+BU_: BCM ESC GW
+
+BO_ 512 VehicleSpeed: 8 ESC
+ SG_ VehicleSpeed_CRC : 0|8@1+ (1,0) [0|255] "" BCM
+ SG_ VehicleSpeed_Counter : 8|4@1+ (1,0) [0|14] "" BCM
+ SG_ Speed : 16|16@1+ (0.01,0) [0|655.35] "km/h" BCM
+
+BO_ 528 BodyCmd: 2 GW
+ SG_ LockReq : 0|2@1+ (1,0) [0|3] "" BCM
+
+BO_ 1280 NM_Gateway: 8 GW
+ SG_ NM_Source : 0|8@1+ (1,0) [0|255] "" BCM
+
+BO_ 768 BodyStatus: 8 BCM
+ SG_ BodyStatus_CRC : 0|8@1+ (1,0) [0|255] "" GW
+ SG_ BodyStatus_Counter : 8|4@1+ (1,0) [0|14] "" GW
+ SG_ DoorState : 16|3@1+ (1,0) [0|7] "" GW
+
+BO_ 784 LightStatus: 4 BCM
+ SG_ LowBeam : 0|1@1+ (1,0) [0|1] "" GW
+
+CM_ "Example data of the simulated ECU. It is not a real vehicle.";
+BA_DEF_ BO_ "GenMsgCycleTime" INT 0 65535;
+BA_DEF_DEF_ "GenMsgCycleTime" 0;
+BA_ "GenMsgCycleTime" BO_ 512 20;
+BA_ "GenMsgCycleTime" BO_ 528 50;
+BA_ "GenMsgCycleTime" BO_ 1280 100;
+BA_ "GenMsgCycleTime" BO_ 768 20;
+BA_ "GenMsgCycleTime" BO_ 784 100;

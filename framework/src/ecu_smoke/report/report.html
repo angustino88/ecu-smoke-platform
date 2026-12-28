@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ run.project }}: {{ run.verdict }}</title>
+<style>
+:root { --text:#1c2430; --soft:#5b6675; --line:#d9dee5; --back:#fff; --panel:#f5f7f9;
+  --good:#1a7f4b; --bad:#c22f2f; --warn:#9a5b00; }
+@media (prefers-color-scheme: dark) { :root { --text:#e6e9ee; --soft:#9aa5b4; --line:#333c48;
+  --back:#14181e; --panel:#1c222b; --good:#4cc38a; --bad:#ff7b72; --warn:#e0a44c; } }
+* { box-sizing:border-box }
+body { margin:0 auto; max-width:1100px; padding:24px 16px 64px; background:var(--back);
+  color:var(--text); font:15px/1.5 system-ui, "Segoe UI", sans-serif }
+h1 { font-size:24px; margin:0 0 4px } h2 { font-size:18px; margin:32px 0 8px }
+.soft { color:var(--soft) } .v { font-weight:600; white-space:nowrap }
+.passed { color:var(--good) } .failed { color:var(--bad) } .error, .canceled { color:var(--warn) }
+.notsetup, .skipped, .notrun { color:var(--soft) }
+.scroll { overflow-x:auto }
+table { border-collapse:collapse; width:100% }
+th, td { text-align:left; padding:5px 10px 5px 0; border-bottom:1px solid var(--line); vertical-align:top }
+th { color:var(--soft); font-weight:500 } td.n { text-align:right; font-variant-numeric:tabular-nums }
+details { border:1px solid var(--line); border-radius:6px; margin:6px 0; padding:8px 12px }
+summary { cursor:pointer; display:flex; gap:12px; flex-wrap:wrap; align-items:baseline }
+summary .title { flex:1 1 260px } summary .v { width:84px }
+.reason { margin:6px 0; overflow-wrap:anywhere }
+pre { background:var(--panel); padding:8px; margin:4px 0; overflow-x:auto; font-size:13px }
+</style>
+</head>
+<body>
+{% macro verdict(v) %}<span class="v {{ v|replace(' ', '') }}">{{ v }}</span>{% endmacro %}
+<h1>{{ run.project }}: {{ verdict(run.verdict) }}</h1>
+<div class="soft">Bench {{ run.bench }}{% if run.simulated %} (simulated ECU, not real hardware){% endif %},
+{{ run.started[:19]|replace('T', ' ') }} UTC, {{ '%.1f'|format(run.duration) }} s,
+{{ run.tests_version }}, framework {{ run.framework }}</div>
+{% if run.problem %}<p class="reason error">{{ run.problem }}</p>{% endif %}
+
+<h2>Components</h2>
+<div class="scroll"><table>
+<tr><th>Component</th>{% for v in run.counts() %}<th>{{ v }}</th>{% endfor %}</tr>
+{% for short, name, counts in components %}
+<tr><td>{{ short }}{% if name != short %} <span class="soft">{{ name }}</span>{% endif %}</td>
+{% for v in run.counts() %}<td>{{ counts.get(v, '') }}</td>{% endfor %}</tr>
+{% endfor %}
+</table></div>
+
+{% for short, name, counts in components %}
+<h2>{{ name }}</h2>
+{% for t in run.tests if t.component == short %}
+<details{% if t.verdict in ('failed', 'error') %} open{% endif %}>
+<summary>{{ verdict(t.verdict) }}<span class="title">{{ t.id }}{% if t.row %} <b>{{ t.row }}</b>{% endif %}
+ {{ t.title }}</span><span class="soft">{% if t.duration %}{{ '%.2f'|format(t.duration) }} s{% endif %}</span></summary>
+{% if t.reason %}<p class="reason {{ t.verdict|replace(' ', '') }}">{{ t.reason }}</p>{% endif %}
+{% for w in t.warnings %}<p class="reason error">Clean up: {{ w }}</p>{% endfor %}
+{% if t.steps %}<div class="scroll"><table>
+<tr><th>Step</th><th>Expected</th><th>Result</th><th>Start</th></tr>
+{% for s in t.steps %}
+<tr><td style="padding-left:{{ s.depth * 18 }}px">{{ s.text }}</td><td>{{ s.expected }}</td>
+<td>{% if s.verdict != 'passed' %}{{ verdict(s.verdict) }} {% endif %}{{ s.detail }}
+{% if s.log %}<pre>{{ s.log|join('\n') }}</pre>{% endif %}</td>
+<td class="n">{{ '%.3f'|format(s.start) }}</td></tr>
+{% endfor %}
+</table></div>{% endif %}
+</details>
+{% endfor %}
+{% endfor %}
+
+<h2>Bench and build</h2>
+<div class="scroll"><table>
+{% for name, text in run.devices.items() %}<tr><td>{{ name }}</td><td>{{ text }}</td></tr>{% endfor %}
+{% for name, text in run.build.items() %}<tr><td>{{ name }}</td><td>{{ text }}</td></tr>{% endfor %}
+</table></div>
+</body>
+</html>

@@ -1,0 +1,300 @@
+import time
+from typing import Literal
+
+from pydantic import Field, model_validator
+
+from ecu_smoke.engine.context import Context
+from ecu_smoke.errors import CheckFailed, NotSetUp, SpecError
+from ecu_smoke.spec.types import CanId, Duration, HexBytes, format_duration
+from ecu_smoke.steps.base import Step, hexa, limits, step, timing
+
+
+class _Bus(Step):
+    bus: str | None = Field(None, description="Name of the bus. Empty: the first one")
+
+    def bus_name(self, project) -> str:
+        name = self.bus or next(iter(project.buses), None)
+        if not name:
+            raise NotSetUp("the project has no `buses`")
+        return name
+
+    def needs(self, project):
+        return {f"bus:{self.bus_name(project)}"}
+
+    def channel(self, ctx: Context):
+        return ctx.bench.can(self.bus_name(ctx.project))
+
+
+class _Message(_Bus):
+    message: str
+
+    def check(self, project, databases):
+        name = self.bus_name(project)
+        if name not in databases:
+            raise SpecError(f"the project has no bus {name}")
+        databases[name].message(self.message)
+        if getattr(self, "signal", None):
+            databases[name].signal(self.message, self.signal)
+
+
+class _Receives(_Message):
+    """For messages that the ECU sends"""
+
+    def check(self, project, databases):
+        super().check(project, databases)
+        database = databases[self.bus_name(project)]
+        if self.message not in {m.name for m in database.sent}:
+            raise SpecError(f"{self.message} is not sent by {database.config.node}")
+
+
+@step("can.restbus")
+class CanRestbus(_Bus):
+    """Starts or stops the messages of all other ECUs"""
+
+    action: Literal["start", "stop"]
+    short = "action"
+
+    def run(self, ctx: Context):
+        restbus = self.channel(ctx).restbus
+        restbus.start() if self.action == "start" else restbus.stop()
+
+    @classmethod
+    def text(cls, a):
+        return f"{a['action'].capitalize()} the messages of the other ECUs", ""
+
+
+@step("can.signal")
+class CanSignal(_Message):
+    """Changes a signal that the ECU receives. The end of the test sets the start value again."""
+
+    signal: str
+    value: float
+    raw: bool = Field(False, description="The value is the raw one, as for `invalid`")
+
+    def run(self, ctx: Context):
+        restbus = self.channel(ctx).restbus
+        first = restbus.initial(self.message, self.signal)
+        ctx.undo(
+            f"set {self.signal} back",
+            lambda: restbus.set_signal(self.message, self.signal, first),
+        )
+        restbus.set_signal(self.message, self.signal, self.value, self.raw)
+
+    @classmethod
+    def text(cls, a):
+        raw = " (raw value)" if a.get("raw") else ""
+        return f"Send {a['message']}.{a['signal']} = {a['value']}{raw}", ""
+
+
+@step("can.message")
+class CanMessage(_Message):
+    """Stops a message that the ECU receives, or sends it with an error"""
+
+    action: Literal["start", "stop", "corrupt"]
+    error: Literal["checksum", "counter", "length"] | None = None
+
+    @model_validator(mode="after")
+    def _error(self):
+        if (self.action == "corrupt") != (self.error is not None):
+            raise ValueError("`error` belongs to the action corrupt")
+        return self
+
+    def run(self, ctx: Context):
+        restbus = self.channel(ctx).restbus
+
+        def normal():
+            restbus.corrupt(self.message, None)
+            restbus.set_active(self.message, True)
+
+        if self.action == "start":
+            return normal()
+        ctx.undo(f"send {self.message} again", normal)
+        if self.action == "stop":
+            restbus.set_active(self.message, False)
+        else:
+            restbus.corrupt(self.message, self.error)
+
+    @classmethod
+    def text(cls, a):
+        message = a["message"]
+        if a["action"] == "corrupt":
+            return f"Send {message} with a wrong {a.get('error')}", ""
+        words = {"start": f"Send {message} normally again", "stop": f"Stop sending {message}"}
+        return words.get(a["action"], message), ""
+
+
+@step("can.send")
+class CanSend(_Bus):
+    """Sends one frame"""
+
+    id: CanId
+    data: HexBytes
+    extended: bool = False
+
+    def run(self, ctx: Context):
+        self.channel(ctx).send(self.id, self.data, self.extended)
+
+    @classmethod
+    def text(cls, a):
+        return f"Send the frame {hexa(a['id'], 3)} with {a['data']}", ""
+
+
+@step("can.expect")
+class CanExpect(_Receives):
+    """Waits for a message of the ECU, or for a value of its signal"""
+
+    signal: str | None = None
+    equals: float | None = None
+    tolerance: float = 0.0
+    min: float | None = None
+    max: float | None = None
+    within: Duration
+    holds: Duration = 0.0
+    since: Literal["now", "power_on"] = "now"
+
+    @model_validator(mode="after")
+    def _value(self):
+        limited = any(v is not None for v in (self.equals, self.min, self.max))
+        if limited != (self.signal is not None):
+            raise ValueError("needs both a signal and equals, min or max, or none of them")
+        return self
+
+    def run(self, ctx: Context):
+        from ecu_smoke.steps.base import NumberCheck
+
+        channel = self.channel(ctx)
+        start = ctx.powered_at if self.since == "power_on" else time.monotonic()
+        if self.signal is None:
+            frame = ctx.wait_for_frame(channel, self.message, start, start + self.within)
+            if frame is None:
+                raise CheckFailed(f"no {self.message} within {format_duration(self.within)}")
+            return f"after {format_duration(round(frame.seen - start, 3))}"
+
+        check = NumberCheck(
+            equals=self.equals, tolerance=self.tolerance, min=self.min, max=self.max
+        )
+        check.within, check.holds = self.within, self.holds
+
+        def read():
+            frames = channel.frames(self.message, start)
+            if not frames:
+                return None
+            return channel.decode(self.message, frames[-1].data)[self.signal]
+
+        return ctx.expect_number(check, f"{self.message}.{self.signal}", read)
+
+    @classmethod
+    def text(cls, a):
+        from_on = " after power on" if a.get("since") == "power_on" else ""
+        if a.get("signal"):
+            what = f"Watch {a['message']}.{a['signal']}"
+            return what, f"{limits(a)}{timing(a)}{from_on}"
+        return f"Wait for {a['message']}", f"Received{timing(a)}{from_on}"
+
+
+@step("can.silent")
+class CanSilent(_Bus):
+    """Checks that the ECU sends nothing"""
+
+    within: Duration = Field("0ms", validate_default=True, description="Until it has stopped")
+    holds: Duration = Field(description="How long it must stay silent")
+
+    def run(self, ctx: Context):
+        channel, start = self.channel(ctx), time.monotonic()
+        while True:
+            now = time.monotonic()
+            last = channel.last_seen()
+            if now - max(last, start) >= self.holds:
+                return f"silent since {format_duration(round(max(0.0, last - start), 3))}"
+            if last > start + self.within:
+                raise CheckFailed(
+                    f"the ECU still sends after {format_duration(round(last - start, 3))}"
+                )
+            ctx.sleep(0.005)
+
+    @classmethod
+    def text(cls, a):
+        return "Watch the messages of the ECU", f"None for {a['holds']}" + (
+            f", starting within {a['within']}" if a.get("within") else ""
+        )
+
+
+@step("can.cycle")
+class CanCycle(_Receives):
+    """Measures the cycle time and checks the length of a message"""
+
+    cycle: Duration
+    tolerance: float = Field(0.1, description="Of the mean cycle time: 0.1 is 10 %", gt=0, lt=1)
+    frames: int = Field(20, ge=3, le=1000)
+
+    def run(self, ctx: Context):
+        channel, start = self.channel(ctx), time.monotonic()
+        end = start + self.cycle * (self.frames + 2) * 2 + 0.5
+        while len(frames := channel.frames(self.message, start)) < self.frames:
+            if time.monotonic() > end:
+                raise CheckFailed(
+                    f"{self.message}: only {len(frames)} of {self.frames} frames in "
+                    f"{format_duration(round(end - start, 3))}"
+                )
+            ctx.sleep(0.005)
+        for frame in frames:
+            channel.decode(self.message, frame.data)
+        mean, shortest, longest = channel.cycle(frames)
+        measured = (
+            f"mean {mean * 1000:.1f} ms, {shortest * 1000:.1f} to {longest * 1000:.1f} ms, "
+            f"{len(frames[-1].data)} bytes"
+        )
+        if abs(mean - self.cycle) > self.cycle * self.tolerance:
+            raise CheckFailed(f"{self.message}: {measured}")
+        return measured
+
+    @classmethod
+    def text(cls, a):
+        tolerance = a.get("tolerance", 0.1)
+        percent = f"{tolerance:.0%}" if isinstance(tolerance, float) else tolerance
+        return (
+            f"Record {a.get('frames', 20)} frames of {a['message']}",
+            f"Mean cycle time {a['cycle']} ± {percent}, and the length of the database",
+        )
+
+
+@step("can.protection")
+class CanProtection(_Receives):
+    """Checks counter and checksum of a message"""
+
+    frames: int = Field(20, ge=2, le=1000)
+
+    def check(self, project, databases):
+        super().check(project, databases)
+        database = databases[self.bus_name(project)]
+        if self.message not in database.config.protection:
+            raise SpecError(f"{self.message} has no `protection` in the project")
+
+    def run(self, ctx: Context):
+        channel, start = self.channel(ctx), time.monotonic()
+        while len(frames := channel.frames(self.message, start)) < self.frames:
+            if time.monotonic() - start > 10 + self.frames:
+                raise CheckFailed(f"{self.message}: only {len(frames)} frames")
+            ctx.sleep(0.005)
+        definition = channel.database.message(self.message)
+        channel.database.verify(definition, [f.data for f in frames])
+        return f"{len(frames)} frames are correct"
+
+    @classmethod
+    def text(cls, a):
+        return (
+            f"Record {a.get('frames', 20)} frames of {a['message']}",
+            "Every checksum is correct, and the counter goes up by one",
+        )
+
+
+@step("can.restart")
+class CanRestart(_Bus):
+    """Restarts the CAN interface of the PC, which also sees a short circuit of the bus"""
+
+    def run(self, ctx: Context):
+        self.channel(ctx).restart()
+
+    @classmethod
+    def text(cls, a):
+        return "Restart the CAN interface of the bench", ""

@@ -1,0 +1,14 @@
+# From the DP800 programming guide of Rigol. LAN and RS232 are an option of the DP832 and standard
+# in the DP832A. The guide names no command for a communication watchdog.
+model: Rigol DP832
+identity: RIGOL TECHNOLOGIES,DP832
+set_output: ':APPL CH{channel},{voltage},{current}'
+set_protection:
+  - ':OUTP:OVP:VAL CH{channel},{max_voltage}'
+  - ':OUTP:OVP CH{channel},ON'
+output_on: ':OUTP CH{channel},ON'
+output_off: ':OUTP CH{channel},OFF'
+read_voltage: ':MEAS:VOLT? CH{channel}'
+read_current: ':MEAS:CURR? CH{channel}'
+check_error: ':SYST:ERR?'
+max_voltage: {1: 30, 2: 30, 3: 5}

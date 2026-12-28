@@ -1,0 +1,73 @@
+# Write tests
+
+A test is a list of steps in a YAML file. `ecu-smoke steps` lists all steps, and [steps.md](steps.md)
+has their fields.
+
+```yaml
+tests:
+  - id: BCM-LOCK-001
+    title: A lock request reaches the door control
+    level: smoke                # or full
+    objective: Why this test exists
+    steps:
+      - can.signal: {message: BodyCmd, signal: LockReq, value: 1}
+      - t32.expect: {variable: DoorCtrl_State, equals: 2, within: 500ms}
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | Capital letters and three digits at the end. It never changes |
+| `component` | For the report. Empty: the first part of the ID |
+| `level` | `smoke` runs in every test, `full` only in the full one |
+| `data` | Which project data the test needs, for the test specification |
+| `for_each` | Name of a list of the project. The test runs once for each row |
+| `smoke_if` | Field of a row that also puts this row into the smoke test |
+| `setup`, `teardown` | Steps before and after. `teardown` runs also after an error |
+| `before_each: false` | Without the common start of the test set |
+| `timeout` | Longest time of the whole test. Empty: `2min` |
+
+## Values
+
+| Text | Meaning |
+|---|---|
+| `${start_time}` | From `values` of the project |
+| `${row.dtc}` | From the current row of `for_each` |
+| `${build.sw_version}` | From the build |
+| `${input.level}` | Input of a block |
+| `${saved.before}` | Kept by a step before, with `save: before` |
+| `22 ${row.did:04X}` | A number as four hex digits |
+| `${row.debounce} + 200ms`, `* 0.5` | Works for times |
+| `${row.confirm} - 1` | Works for `times` of `repeat` |
+
+A value that the project does not have makes the test "not set up". It never counts as passed.
+
+Times always need a unit. The words `on`, `off`, `yes` and `no` mean true and false in YAML, so put them
+in quotes.
+
+## Checks
+
+`within` is the longest time until the value must be right, and the test goes on at once when it is.
+`holds` is how long it must stay right. Do not use `wait` before a check.
+
+## Blocks
+
+Steps that several tests share:
+
+```yaml
+blocks:
+  door.lock:
+    description: Lock with value ${input.value}
+    inputs: {value: 1}          # null: must be given
+    steps:
+      - can.signal: {message: BodyCmd, signal: LockReq, value: "${input.value}"}
+tests:
+  - id: BCM-LOCK-002
+    title: Double lock
+    steps:
+      - use: {block: door.lock, value: 2}
+```
+
+## Write variables
+
+The software overwrites most variables in its next cycle. Write a calibration value or a test override
+that the software only reads, and add its name to `writable` in the project.

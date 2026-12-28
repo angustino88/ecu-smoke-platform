@@ -1,0 +1,245 @@
+"""The files that people write: test cases, blocks, projects and benches."""
+
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from ecu_smoke.spec.types import CanId, Did, Dtc, Duration
+
+Steps = list[dict[str, Any]]
+TestId = Annotated[str, Field(pattern=r"^[A-Z][A-Z0-9]*(-[A-Z0-9]+)*-\d{3}$")]
+
+
+class Model(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+# ---- Tests
+
+
+class TestCase(Model):
+    __test__ = False  # not a test of pytest
+
+    id: TestId
+    title: str
+    component: str = Field("", description="Filled in from the ID when it is empty")
+    level: Literal["smoke", "full"] = "full"
+    objective: str = Field("", description="Why this test exists, for the test specification")
+    precondition: str = "The ECU is powered and communicates."
+    references: list[str] = Field([], description="Requirements or rules that it checks")
+    data: dict[str, str] = Field(
+        {}, description="Project data that it needs: name and what to fill in"
+    )
+    for_each: str | None = Field(None, description="List of the project. One result for each row")
+    smoke_if: str | None = Field(
+        None, description="Field of a row that also puts this row into the smoke run"
+    )
+    before_each: bool = Field(True, description="Run the steps `before_each` of the test set first")
+    timeout: Duration = Field("2min", validate_default=True)
+    setup: Steps = []
+    steps: Annotated[Steps, Field(min_length=1)]
+    teardown: Steps = []
+
+    @model_validator(mode="after")
+    def _component(self) -> TestCase:
+        self.component = self.component or self.id.split("-")[0]
+        return self
+
+
+class Block(Model):
+    """Steps that several tests use, with `use: name`."""
+
+    description: str = ""
+    inputs: dict[str, Any] = Field({}, description="Inputs with their default. null: required")
+    steps: Annotated[Steps, Field(min_length=1)]
+
+
+class TestFile(Model):
+    __test__ = False
+
+    blocks: dict[str, Block] = {}
+    tests: list[TestCase] = []
+
+
+class SetInfo(Model):
+    """set.yaml, at the top of a folder with tests."""
+
+    name: str
+    version: Annotated[str, Field(pattern=r"^\d+\.\d+\.\d+$")]
+    components: dict[str, str] = Field({}, description="Short name and full name")
+    gate: str | None = Field(None, description="Component whose failure stops the rest of the run")
+    before_each: Steps = []
+
+
+# ---- Project
+
+
+class Protection(Model):
+    """Counter and checksum in a message, see can/protection.py."""
+
+    profile: str = "e2e-p01"
+    data_id: int
+    counter: str
+    checksum: str
+
+
+class ProjectBus(Model):
+    database: str = Field(description="DBC, ARXML, KCD or SYM file")
+    node: str = Field(description="Name of the ECU under test in this file")
+    protection: dict[str, Protection] = {}
+    initial: dict[str, dict[str, Any]] = Field({}, description="Start values: message, signal")
+    network_management: list[str] = Field([], description="Messages that keep the bus awake")
+
+
+class Security(Model):
+    """How a key is calculated from a seed. Exactly one of the two."""
+
+    python: str | None = Field(None, description="file.py:function, called with (seed, level)")
+    dll: str | None = Field(None, description="DLL with GenerateKeyEx or GenerateKeyExOpt")
+
+    @model_validator(mode="after")
+    def _one(self) -> Security:
+        if bool(self.python) == bool(self.dll):
+            raise ValueError("needs either python or dll")
+        return self
+
+
+class UdsConfig(Model):
+    bus: str
+    request_id: CanId
+    response_id: CanId
+    functional_id: CanId | None = None
+    extended_ids: bool = False
+    padding: int | None = 0xCC
+    p2: Duration = Field("50ms", validate_default=True)
+    p2_star: Duration = Field("5s", validate_default=True)
+    transport_margin: Duration = Field(
+        "100ms", validate_default=True, description="Added to P2 for the PC and the CAN interface"
+    )
+    keep_alive: Duration = Field("2s", validate_default=True)
+    security: Security | None = None
+
+
+class ListSource(Model):
+    """Takes the rows of a list from the database of a bus."""
+
+    from_bus: str
+    direction: Literal["sent", "received"]
+    protected: bool = Field(False, description="Only messages with counter and checksum")
+    leave_out: list[str] = []
+
+
+class CommandConfig(Model):
+    run: Annotated[list[str], Field(min_length=1)]
+    folder: str | None = None
+    exit_codes: list[int] = [0]
+    timeout: Duration = Field("5min", validate_default=True)
+
+
+class FlashProfile(Model):
+    route: Literal["trace32", "command", "ssh"]
+    script: str | None = Field(None, description="trace32: PRACTICE script")
+    arguments: list[str] = []
+    command: str | None = Field(None, description="command: its name. ssh: what to run there")
+    host: str | None = Field(None, description="ssh: name of the device in the bench file")
+    upload: dict[str, str] = Field({}, description="ssh: local file and its place on the host")
+    timeout: Duration = Field("10min", validate_default=True)
+
+    @model_validator(mode="after")
+    def _complete(self) -> FlashProfile:
+        needed = {"trace32": ["script"], "command": ["command"], "ssh": ["host", "command"]}
+        missing = [name for name in needed[self.route] if not getattr(self, name)]
+        if missing:
+            raise ValueError(f"route {self.route} needs {', '.join(missing)}")
+        return self
+
+
+class Writable(Model):
+    """What tests may change in the ECU. Everything else is refused before the run."""
+
+    variables: list[str] = Field([], description="Names, also with *: Test_*")
+    identifiers: list[Did] = []
+    routines: list[Did] = []
+
+
+class Project(Model):
+    project: str
+    title: str = ""
+    platform_tests: str | None = Field(None, description="Version of the test set, such as 1.0.0")
+    components: list[str] | None = Field(None, description="Only these. Empty: all")
+    build: dict[str, Any] = Field({}, description="Data of the build, such as sw_version and elf")
+    buses: dict[str, ProjectBus] = {}
+    uds: UdsConfig | None = None
+    values: dict[str, Any] = {}
+    lists: dict[str, list[dict[str, Any]] | ListSource] = {}
+    writable: Writable = Writable()
+    commands: dict[str, CommandConfig] = {}
+    flash: dict[str, FlashProfile] = {}
+    skip: dict[str, Annotated[str, Field(min_length=5)]] = Field(
+        {}, description="ID of a test and why it is switched off"
+    )
+    folder: Path = Field(Path("."), exclude=True)
+
+    def path(self, name: str) -> Path:
+        return self.folder / name
+
+    @model_validator(mode="after")
+    def _faults(self) -> Project:
+        rows = self.lists.get("faults")
+        if isinstance(rows, list):
+            seen: dict[int, int] = {}
+            for number, row in enumerate(rows, 1):
+                dtc = _Fault.model_validate({"dtc": row.get("dtc")}).dtc
+                if dtc in seen:
+                    raise ValueError(f"faults: rows {seen[dtc]} and {number} have DTC 0x{dtc:06X}")
+                seen[dtc] = number
+        return self
+
+
+class _Fault(Model):
+    dtc: Dtc
+
+
+# ---- Bench
+
+
+class BenchBus(Model):
+    interface: str = Field(description="Of python-can: vector, virtual and others")
+    channel: int | str
+    bitrate: int = 500_000
+    fd: bool = False
+    data_bitrate: int | None = None
+    options: dict[str, Any] = Field({}, description="More options of the interface: app_name")
+
+
+class Rail(Model):
+    device: str
+    channel: int
+    voltage: float
+    current: float = Field(description="Current limit in A")
+    max_voltage: float
+    min_voltage: float = 0.0
+
+    @model_validator(mode="after")
+    def _limits(self) -> Rail:
+        if not self.min_voltage <= self.voltage <= self.max_voltage:
+            raise ValueError("voltage must be between min_voltage and max_voltage")
+        return self
+
+
+class BenchConfig(Model):
+    bench: str
+    title: str = ""
+    simulation: str | None = Field(None, description="File of the simulated ECU. Empty: a real one")
+    buses: dict[str, BenchBus] = {}
+    devices: dict[str, dict[str, Any]] = {}
+    rails: dict[str, Rail] = {}
+    folder: Path = Field(Path("."), exclude=True)
+
+    @model_validator(mode="after")
+    def _rails(self) -> BenchConfig:
+        for name, rail in self.rails.items():
+            if rail.device not in self.devices:
+                raise ValueError(f"rail {name}: there is no device {rail.device}")
+        return self
