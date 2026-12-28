@@ -7,8 +7,10 @@ import os
 import platform
 import signal
 import sys
-import threading
+import time
+from contextlib import suppress
 from pathlib import Path
+from typing import TextIO
 
 from ecu_smoke_agent.client import Client, Offline, Refused
 from ecu_smoke_agent.service import Agent
@@ -17,6 +19,27 @@ from ecu_smoke_agent.service import Agent
 def _home() -> Path:
     base = os.environ.get("LOCALAPPDATA") if sys.platform == "win32" else None
     return Path(base) / "ecu-smoke-agent" if base else Path.home() / ".ecu-smoke-agent"
+
+
+def _only_one(home: Path) -> TextIO | None:
+    """Two agents would fight for the bench. The lock ends with the process, also after a crash."""
+    file = (home / "agent.lock").open("a")
+    for _ in range(20):
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+
+                file.seek(0)
+                msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return file
+        except OSError:
+            time.sleep(0.5)  # an old one may just be stopping
+    file.close()
+    return None
 
 
 def main(arguments: list[str] | None = None) -> int:
@@ -44,10 +67,21 @@ def main(arguments: list[str] | None = None) -> int:
             print("Register this PC first: ecu-smoke-agent register", file=sys.stderr)
             return 2
         config = json.loads(settings.read_text())
-        stop = threading.Event()
+        lock = _only_one(args.home)
+        if not lock:
+            print("Another agent already runs on this PC", file=sys.stderr)
+            return 1
+        agent = Agent(Client(config["server"], config["token"]), args.home)
+
+        def stop(*_: object) -> None:
+            agent.stop.set()
+            if agent.idle:
+                raise KeyboardInterrupt
+
         for name in (signal.SIGINT, signal.SIGTERM):
-            signal.signal(name, lambda *_: stop.set())
-        Agent(Client(config["server"], config["token"]), args.home, stop).loop()
+            signal.signal(name, stop)
+        with lock, suppress(KeyboardInterrupt):
+            agent.loop()
         return 0
     except (Refused, Offline) as error:
         print(f"Error: {error}", file=sys.stderr)

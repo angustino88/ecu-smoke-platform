@@ -175,8 +175,17 @@ def test_booking(admin, tester, pipeline, database):
 def test_lost_contact(tester, pipeline, database):
     run_id = tester.call("POST", "/runs", pipeline_id=pipeline, bench="sim")["id"]
     _, token = _lease(database)
+    old = utcnow() - timedelta(minutes=11)
     with database() as s:
-        s.get(Run, run_id).last_contact = utcnow() - timedelta(minutes=11)
+        run = s.get(Run, run_id)
+        run.started_at = run.last_contact = old
+    with database() as s:
+        runs.give_up_lost(s)
+    assert tester.get(f"/runs/{run_id}")["state"] == "queued"  # the agent never knew about it
+
+    _, token = _lease(database)
+    with database() as s:
+        s.get(Run, run_id).last_contact = old
     with database() as s:
         assert runs.give_up_lost(s) == 1
     assert tester.get(f"/runs/{run_id}")["verdict"] == "error"

@@ -32,6 +32,7 @@ class Agent:
         self.client = client
         self.home = home
         self.stop = stop or threading.Event()
+        self.idle = False  # waits for work, so it can be stopped at once
         for name in ("runs", "assets", "builds"):
             (home / name).mkdir(parents=True, exist_ok=True)
 
@@ -50,7 +51,11 @@ class Agent:
         pause = 1.0
         while not self.stop.is_set():
             try:
-                lease = self.client.lease(self.info())
+                self.idle = True
+                try:
+                    lease = self.client.lease(self.info())
+                finally:
+                    self.idle = False
                 pause = 1.0
             except Offline as error:
                 log.warning("The server does not answer: %s", error)
@@ -61,7 +66,7 @@ class Agent:
                 log.error("The server gives no work: %s", error)
                 self.stop.wait(30)
                 continue
-            if lease:
+            if lease and not self.stop.is_set():  # else the server gives it out again
                 self.execute(lease)
 
     # ---- One run

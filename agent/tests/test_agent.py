@@ -3,6 +3,9 @@
 import hashlib
 import io
 import json
+import socket
+import subprocess
+import sys
 import tarfile
 import threading
 from pathlib import Path
@@ -215,3 +218,30 @@ def test_the_agent_waits_when_it_gets_no_work(agent, monkeypatch, error):
     monkeypatch.setattr(agent.stop, "wait", wait)
     agent.loop()
     assert len(asked) == 3 and min(waited) >= 1
+
+
+def test_a_run_that_comes_while_the_agent_stops_is_left(server, agent, monkeypatch):
+    def lease_then_stop(info):
+        agent.stop.set()
+        return lease([{"wait": "1ms"}])
+
+    monkeypatch.setattr(server, "lease", lease_then_stop)
+    agent.loop()
+    assert server.received == server.outcomes == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such signal")
+def test_stop_at_once_and_only_one_agent(tmp_path):
+    with socket.create_server(("127.0.0.1", 0)) as silent:  # answers nothing, like a long wait
+        port = silent.getsockname()[1]
+        text = json.dumps({"server": f"http://127.0.0.1:{port}", "token": "t"})
+        (tmp_path / "agent.json").write_text(text)
+        command = [sys.executable, "-m", "ecu_smoke_agent.cli", "--home", str(tmp_path), "run"]
+        first = subprocess.Popen(command)
+        silent.settimeout(20)
+        connection, _ = silent.accept()
+        second = subprocess.run(command, capture_output=True, text=True, timeout=30)
+        assert (second.returncode, "Another agent" in second.stderr) == (1, True)
+        first.terminate()
+        assert first.wait(5) == 0
+        connection.close()

@@ -181,10 +181,7 @@ def lease(s: Session, bench_name: str, info: dict[str, Any]) -> tuple[Run, str] 
     bench.last_seen, bench.info = now, info
     # An agent that asks for work has none. It has lost this one, for example with its disk.
     for lost in s.scalars(select(Run).filter_by(bench=bench_name, state="running")):
-        if lost.last_contact == lost.started_at and not lost.canceled_by:
-            # The answer with this run never reached the agent, so nothing has started.
-            lost.state, lost.bench, lost.token_hash = "queued", None, None
-            lost.started_at = lost.last_contact = None
+        if _back_to_queue(lost):
             s.flush()
             continue
         _give_up(s, lost, bench, "The agent has started again without the result of this run.")
@@ -272,6 +269,15 @@ def finish(s: Session, run: Run, outcome: dict[str, Any]) -> None:
         log.info("Run %s was given up, but its result has come late", run.id)
 
 
+def _back_to_queue(run: Run) -> bool:
+    """The answer with this run never reached the agent, so nothing has started."""
+    if run.last_contact != run.started_at or run.canceled_by:
+        return False
+    run.state, run.bench, run.token_hash = "queued", None, None
+    run.started_at = run.last_contact = None
+    return True
+
+
 def _finish(run: Run, verdict: str, reason: str) -> None:
     run.state, run.lost = "finished", False
     run.verdict, run.reason, run.finished_at = verdict, reason, utcnow()
@@ -309,6 +315,8 @@ def give_up_lost(s: Session) -> int:
     query = select(Run).where(Run.state == "running", Run.last_contact < limit)
     lost = list(s.scalars(query.with_for_update(skip_locked=True)))
     for run in lost:
+        if _back_to_queue(run):
+            continue
         minutes = get_settings().lost_after_minutes
         reason = f"No contact with the bench for {minutes} minutes."
         _give_up(s, run, s.get(Bench, run.bench), reason)
