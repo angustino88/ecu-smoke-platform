@@ -16,6 +16,7 @@ class Wait(Step):
 
     time: Duration
     short = "time"
+    slow = True
 
     def run(self, ctx: Context):
         ctx.sleep(self.time)
@@ -32,6 +33,7 @@ class UserConfirm(Step):
     message: str = Field(min_length=1, max_length=500)
     timeout: Duration = 1800.0
     short = "message"
+    slow = True
 
     def run(self, ctx: Context):
         yes, who = ctx.ask(self.message, self.timeout)

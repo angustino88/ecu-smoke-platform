@@ -16,6 +16,7 @@ from ecu_smoke.engine.results import RunResult, StageResult, StepResult, TestRes
 from ecu_smoke.errors import BenchError, Canceled, CheckFailed, SmokeError
 from ecu_smoke.spec.files import TestSet
 from ecu_smoke.spec.variables import resolve
+from ecu_smoke.steps import steps as all_steps
 
 type Result = TestResult | StageResult
 type Listener = Callable[[str, dict[str, Any]], None]
@@ -79,7 +80,8 @@ class Runner:
                 elif planned.status != "ready":
                     stage.verdict, stage.reason, good = planned.status, planned.reason, False
                 else:
-                    self._emit("stage_started", {"stage": stage.id})
+                    tests = sum(len(step.tests or []) for step in planned.steps)
+                    self._emit("stage_started", {"stage": stage.id, "tests": tests})
                     self._stage(planned, stage, result)
                     canceled = stage.verdict == "canceled"
                     good = good and stage.verdict == "passed"
@@ -140,17 +142,20 @@ class Runner:
         shown = StepResult(step.name, *step.text, 0, "steps", "passed")
         shown.detail = ", ".join(f"{found.count(v)} {v}" for v in dict.fromkeys(found))
         stage.steps.append(shown)
-        for verdict, error in (
-            ("canceled", Canceled("the run was canceled")),
-            ("failed", CheckFailed(f"tests: {shown.detail}")),
-            ("error", BenchError(f"tests: {shown.detail}")),
-        ):
-            if verdict in found:
-                shown.verdict = verdict
-                raise error
-        if "passed" not in found:
-            shown.verdict = "error"
-            raise BenchError("not one test could run, see the reasons")
+        try:
+            for verdict, error in (
+                ("canceled", Canceled("the run was canceled")),
+                ("failed", CheckFailed(f"tests: {shown.detail}")),
+                ("error", BenchError(f"tests: {shown.detail}")),
+            ):
+                if verdict in found:
+                    shown.verdict = verdict
+                    raise error
+            if "passed" not in found:
+                shown.verdict = "error"
+                raise BenchError("not one test could run, see the reasons")
+        finally:
+            self._emit("step", _place(stage) | vars(shown))
 
     def _tests(
         self, planned: Iterable[PlannedTest], result: RunResult, stage: str = ""
@@ -239,6 +244,8 @@ class Runner:
         result = StepResult(step.name, *step.text, depth, phase, "passed")
         test.steps.append(result)
         self._lines.clear()
+        if all_steps()[step.name].slow:
+            self._emit("step_started", _place(test) | {"text": result.text, "depth": depth})
         start = time.monotonic()
         try:
             model = step.model

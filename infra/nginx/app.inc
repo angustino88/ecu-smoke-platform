@@ -1,0 +1,42 @@
+# Shared by http.conf and https.conf.
+server_tokens off;
+root /usr/share/nginx/html;
+
+# Builds and bus logs, see MAX_FILE_BYTES
+client_max_body_size 2g;
+
+gzip on;
+gzip_types application/json application/javascript text/css image/svg+xml;
+
+add_header X-Content-Type-Options nosniff always;
+add_header Referrer-Policy same-origin always;
+# The browser talks to Microsoft directly while signing in.
+add_header Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://login.microsoftonline.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" always;
+
+location /api/ {
+    proxy_pass http://backend:8000;
+    # With the port: the API compares it with the Origin header.
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 120s;
+    # Files go straight to the API instead of a temporary file here.
+    proxy_request_buffering off;
+    proxy_http_version 1.1;
+
+    location ~ ^/api/v1/(auth/(login|dev)|agent/register)$ {
+        limit_req zone=login burst=10 nodelay;
+        limit_req_status 429;
+        proxy_pass http://backend:8000;
+    }
+}
+
+location /assets/ {
+    expires 1y;
+}
+
+# The page names the files of this version, so the browser has to ask for it every time.
+location / {
+    expires -1;
+    try_files $uri /index.html;
+}

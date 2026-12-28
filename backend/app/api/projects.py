@@ -155,6 +155,8 @@ def data(project: str, _: Viewer, s: Db) -> dict:
     needed: dict[str, dict] = {}
     for item in planner.tests.tests.values():
         for name, about in item.data.items():
+            if name.split(".")[0] in ("build", "uds"):
+                continue  # from the build and from the project file
             entry = needed.setdefault(name, {"name": name, "about": about, "tests": []})
             entry["tests"].append(item.id)
     current = planner.project
@@ -181,6 +183,15 @@ def save_data(project: str, body: Content, user: Tester, s: Db) -> dict:
     document = documents.save(s, user, "data", project, documents.DATA, body.content, body.version)
     s.commit()
     return {"version": document.version, "results": [_planned(p) for p in planned]}
+
+
+@router.delete("/projects/{project}/data", status_code=204)
+def remove_data(project: str, user: Tester, s: Db) -> None:
+    """The project file counts again."""
+    document = documents.find(s, "data", project, documents.DATA)
+    if document:
+        documents.remove(s, user, document)
+        s.commit()
 
 
 # ---- Help for typing

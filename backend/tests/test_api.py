@@ -193,6 +193,19 @@ def test_lost_contact(tester, pipeline, database):
     assert http.post(f"{path}/finish", json={"verdict": "failed"}).status_code == 404
 
 
+def test_an_agent_that_lost_its_run(tester, pipeline, database):
+    run_id = tester.call("POST", "/runs", pipeline_id=pipeline, bench="sim")["id"]
+    _lease(database)
+    again = _lease(database)  # the first answer got lost on its way: nothing has started
+    assert again[0] == run_id
+    http = TestClient(app, headers={"Authorization": f"Bearer {again[1]}"})
+    http.post(f"/api/v1/agent/runs/{run_id}/events", json={"events": []})
+    assert _lease(database) is None  # now it had started
+    run = tester.get(f"/runs/{run_id}")
+    assert (run["verdict"], "without the result" in run["reason"]) == ("error", True)
+    assert next(b for b in tester.get("/benches") if b["name"] == "sim")["blocked"]
+
+
 def test_events_that_come_twice_or_too_early(tester, pipeline, database):
     run_id = tester.call("POST", "/runs", pipeline_id=pipeline, bench="sim")["id"]
     _, token = _lease(database)

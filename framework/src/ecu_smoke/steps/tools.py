@@ -18,6 +18,7 @@ class CmdRun(Step):
     inputs: dict[str, str] = Field({}, description="For $name in the command")
     contains: str | None = Field(None, description="Text that the output must have")
     short = "command"
+    slow = True
 
     def check(self, project, databases):
         if self.command not in project.commands:
@@ -55,6 +56,7 @@ class RemoteRun(Step):
     command: str
     timeout: Duration = 60.0
     contains: str | None = None
+    slow = True
 
     def needs(self, project):
         return {f"remote:{self.host}"}
@@ -79,6 +81,7 @@ class FlashRun(Step):
 
     profile: str
     short = "profile"
+    slow = True
 
     def needs(self, project):
         profile = project.flash.get(self.profile)

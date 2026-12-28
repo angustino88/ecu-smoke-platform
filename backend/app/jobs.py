@@ -13,8 +13,8 @@ from sqlalchemy import delete, select
 
 from app.core.config import get_settings
 from app.core.db import session_scope
-from app.models import Build, LoginNonce, UserSession, utcnow
-from app.services import builds, runs
+from app.models import Build, LoginNonce, Snapshot, UserSession, utcnow
+from app.services import assets, builds, runs
 
 log = logging.getLogger(__name__)
 
@@ -36,7 +36,7 @@ def index_build(build_id: int) -> None:
 @celery.task(name="tick")
 def tick() -> None:
     """Once a minute"""
-    for part in (runs.start_due, runs.give_up_lost, runs.tidy, _forget_logins):
+    for part in (_first_assets, runs.start_due, runs.give_up_lost, runs.tidy, _forget_logins):
         try:
             with session_scope() as s:
                 part(s)
@@ -50,6 +50,12 @@ def tick() -> None:
         ids = list(s.scalars(waiting))
     for build_id in ids:
         index_build(build_id)
+
+
+def _first_assets(s) -> None:
+    """A new server loads the tests by itself. Later, an administrator decides when."""
+    if get_settings().assets_repository and not s.scalar(select(Snapshot.id).limit(1)):
+        assets.sync(s)
 
 
 def _forget_logins(s) -> None:

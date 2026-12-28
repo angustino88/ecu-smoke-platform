@@ -1,0 +1,106 @@
+# docker compose up --build -d
+# Settings are in the file .env, see .env.example.
+name: ecu-smoke
+
+x-backend: &backend
+  image: ecu-smoke-backend
+  build:
+    context: .
+    dockerfile: infra/backend.Dockerfile
+  restart: unless-stopped
+  environment:
+    DATABASE_URL: postgresql+psycopg://smoke:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres/smoke
+    REDIS_URL: redis://redis:6379/0
+    ASSETS_REPOSITORY: ${ASSETS_REPOSITORY:-/assets}
+    ASSETS_BRANCH: ${ASSETS_BRANCH:-main}
+    ASSETS_TOKEN: ${ASSETS_TOKEN:-}
+    AAD_TENANT_ID: ${AAD_TENANT_ID:-}
+    AAD_CLIENT_ID: ${AAD_CLIENT_ID:-}
+    AAD_ALLOWED_DOMAINS: ${AAD_ALLOWED_DOMAINS:-[]}
+    DEV_LOGIN: ${DEV_LOGIN:-false}
+    ADMINS: ${ADMINS:-[]}
+    DEFAULT_ROLE: ${DEFAULT_ROLE:-viewer}
+    COOKIE_SECURE: ${COOKIE_SECURE:-true}
+    KEEP_DAYS: ${KEEP_DAYS:-180}
+    LOST_AFTER_MINUTES: ${LOST_AFTER_MINUTES:-10}
+    HTTPS_PROXY: ${BACKEND_HTTPS_PROXY:-}
+    NO_PROXY: ${BACKEND_NO_PROXY:-}
+  volumes:
+    - ${DATA_PATH:-data}:/data
+    - ${ASSETS_PATH:-./infra/no-assets}:/assets:ro
+  ulimits: { core: 0 } # after a crash, no copy of the memory on the disk: it can have tokens
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-after-migration: &after-migration
+  migrate:
+    condition: service_completed_successfully
+  redis:
+    condition: service_healthy
+
+services:
+  web:
+    image: ecu-smoke-web
+    build:
+      context: .
+      dockerfile: infra/web.Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-8080}:80"
+      - "${BIND_ADDRESS:-127.0.0.1}:${HTTPS_PORT:-8443}:443"
+    volumes:
+      - ${CERTS_PATH:-./infra/no-certs}:/etc/nginx/certs:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  migrate:
+    <<: *backend
+    command: ["python", "-m", "alembic", "upgrade", "head"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  backend:
+    <<: *backend
+    depends_on: *after-migration
+    healthcheck:
+      test: ["CMD", "python", "-c", "import http.client as h; c = h.HTTPConnection('127.0.0.1', 8000, timeout=5); c.request('GET', '/api/health'); assert c.getresponse().status == 200"]
+      interval: 5s
+      start_period: 60s
+
+  worker: # schedules, lost benches, variables of ELF files
+    <<: *backend
+    command: ["python", "-m", "celery", "-A", "app.jobs.celery", "worker", "-c", "2", "-l", "info"]
+    depends_on: *after-migration
+
+  beat: # once a minute
+    <<: *backend
+    command: ["python", "-m", "celery", "-A", "app.jobs.celery", "beat", "-s", "/tmp/beat", "-l", "info"]
+    depends_on: *after-migration
+
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: smoke
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: smoke
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U smoke -d smoke"]
+      interval: 5s
+
+  redis: # only messages with the ID of a job. Nothing is lost when it is empty
+    image: redis:8-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+
+volumes:
+  data:
+  postgres:

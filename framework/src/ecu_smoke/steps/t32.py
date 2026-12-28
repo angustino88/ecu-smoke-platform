@@ -105,6 +105,7 @@ class T32Script(_Debugger):
     script: str
     arguments: list[str] = []
     timeout: Duration = 60.0
+    slow = True
 
     def check(self, project, databases):
         if not project.path(self.script).is_file():

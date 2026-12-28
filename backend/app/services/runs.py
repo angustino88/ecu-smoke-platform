@@ -181,6 +181,12 @@ def lease(s: Session, bench_name: str, info: dict[str, Any]) -> tuple[Run, str] 
     bench.last_seen, bench.info = now, info
     # An agent that asks for work has none. It has lost this one, for example with its disk.
     for lost in s.scalars(select(Run).filter_by(bench=bench_name, state="running")):
+        if lost.last_contact == lost.started_at and not lost.canceled_by:
+            # The answer with this run never reached the agent, so nothing has started.
+            lost.state, lost.bench, lost.token_hash = "queued", None, None
+            lost.started_at = lost.last_contact = None
+            s.flush()
+            continue
         _give_up(s, lost, bench, "The agent has started again without the result of this run.")
 
     caps = assets.current(s).content["benches"].get(bench_name, {}).get("capabilities", [])

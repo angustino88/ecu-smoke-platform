@@ -1,0 +1,150 @@
+export type Role = 'viewer' | 'tester' | 'admin'
+export interface User { id: string; name: string; username: string; role: Role }
+export interface AuthConfig { authority: string; client_id: string; dev_login: boolean }
+
+export type Verdict = 'passed' | 'failed' | 'error' | 'canceled' | 'not set up' | 'skipped' | 'not run'
+export type State = Verdict | 'queued' | 'running' | 'ready' | 'invalid'
+
+export interface Projects {
+  projects: { name: string; title: string }[]
+  platform: { version: string | null; components: Record<string, string> | null }
+  problems: string[]
+  commit: string
+  synced_at: string
+}
+
+export interface Run {
+  id: number; kind: 'pipeline' | 'try' | 'check'; project: string; title: string
+  pipeline_id: number | null; pipeline_version: number | null
+  build_id: number | null; build_version: string; assets: string
+  trigger: 'person' | 'time' | 'build'; created_by: string; created_at: string
+  bench_wanted: string | null; bench: string | null
+  state: 'queued' | 'running' | 'finished'
+  started_at: string | null; finished_at: string | null; last_contact: string | null; canceled_by: string | null
+  verdict: Verdict | null; reason: string; counts: Partial<Record<Verdict, number>>; files: Record<string, number>
+}
+export interface RunEvent { number: number; kind: string; at: string; data: Record<string, unknown> }
+export interface Question { run: number; name: string; message: string; until: string; title?: string; bench?: string }
+export interface EventPage { run: Run; events: RunEvent[]; more: boolean; questions: Question[] }
+
+export type Step = Record<string, unknown> // one entry: name and arguments
+export interface Stage { name: string; when?: string; retries?: number; timeout?: string; steps: Step[] }
+export interface PipelineContent { title?: string; description?: string; variables?: Record<string, unknown>; stages: Stage[] }
+export interface Schedule {
+  id: number; kind: 'time' | 'build'; cron: string; timezone: string; bench: string | null
+  variables: Record<string, unknown>; enabled: boolean; next_at: string | null; problem: string; created_by: string
+}
+export interface Pipeline {
+  id: number; project: string; name: string; version: number; content: PipelineContent
+  changed_by: string; changed_at: string; schedules: Schedule[]
+  last_run: { id: number; state: Run['state']; verdict: Verdict | null } | null
+}
+
+export interface TestRow {
+  key: string; id: string; row: string; title: string; component: string; level: string
+  status: 'ready' | 'not set up' | 'skipped' | 'invalid'; reason: string; origin?: 'platform' | 'file' | 'web'
+}
+export interface TestContent {
+  id: string; title: string; level?: string; objective?: string; precondition?: string; references?: string[]
+  data?: Record<string, string>; for_each?: string | null; setup?: Step[]; steps: Step[]; teardown?: Step[]
+  [other: string]: unknown
+}
+export interface TestDetail {
+  content: TestContent; origin: 'platform' | 'file' | 'web'; version: number | null
+  changed_by: string | null; changed_at: string | null
+  specification: { part: string; place: string; action: string; expected: string }[]
+  results: TestRow[]
+}
+export interface ProjectData {
+  content: { values: Record<string, unknown>; lists: Record<string, unknown>; skip: Record<string, string> }
+  version: number | null; changed_by: string | null; changed_at: string | null
+  needed: { name: string; about: string; tests: string[] }[]
+  writable: { variables: string[]; identifiers: number[]; routines: number[] }
+}
+export interface StepInfo { name: string; about: string; short: string | null; schema: Schema }
+export interface Schema {
+  type?: string; anyOf?: Schema[]; enum?: string[]; pattern?: string; items?: Schema; description?: string
+  default?: unknown; examples?: unknown[]; properties?: Record<string, Schema>; required?: string[]
+}
+export interface Names {
+  variables: string[]; messages: Record<string, string[]>; rails: string[]; lines: string[]; hosts: string[]
+  buses: string[]; commands: string[]; profiles: string[]; blocks: Record<string, Record<string, unknown>>
+  values: string[]; lists: string[]; components: string[]
+}
+export interface PlannedStage { key: string; status: TestRow['status']; reason: string; needs: string[] }
+
+export interface Build {
+  id: number; project: string; version: string; note: string; complete: boolean; variables: number | null
+  created_by: string; created_at: string; runs: number
+  files: { id: number; name: string; kind: string; size: number; sha256: string }[]
+}
+export interface Bench {
+  name: string; title: string; simulated: boolean; capabilities: string[]; registered: boolean; online: boolean
+  last_seen: string | null; info: { agent?: string; framework?: string; system?: string }
+  devices: Record<string, string>; checked_at: string | null; blocked: string
+  booked_by: string | null; booked_until: string | null; run: { id: number; title: string } | null
+}
+export interface History {
+  runs: { id: number; build: string; verdict: Verdict; at: string }[]
+  tests: { key: string; title: string; component: string; verdicts: Record<string, Verdict> }[]
+}
+export interface Version { version: number; by: string; at: string; content: Record<string, unknown> }
+export interface Assets {
+  repository: string; branch: string
+  snapshots: { commit: string; message: string; synced_at: string; problems: string[] }[]
+}
+export interface Person { id: string; name: string; username: string; role: Role; active: boolean; last_login_at: string }
+export interface AuditEntry { at: string; who: string; action: string; target: string }
+
+const BASE = '/api/v1'
+const OFFLINE = 'The server cannot be reached. Check your connection.'
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message)
+  }
+}
+
+function errorFrom(status: number, body: unknown): ApiError {
+  const detail = (body as { detail?: unknown } | null)?.detail
+  if (typeof detail === 'string') return new ApiError(status, detail)
+  if (Array.isArray(detail)) {
+    const lines = (detail as { loc: unknown[]; msg: string }[]).map((d) => `${d.loc.slice(1).join('.')}: ${d.msg}`)
+    return new ApiError(status, lines.join('\n'))
+  }
+  return new ApiError(status, `The server reported an error (${status}).`)
+}
+
+export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const init: RequestInit = { method }
+  if (body !== undefined) {
+    init.headers = { 'Content-Type': 'application/json' }
+    init.body = JSON.stringify(body)
+  }
+  const response = await fetch(BASE + path, init).catch(() => { throw new ApiError(0, OFFLINE) })
+  if (!response.ok) {
+    if (response.status === 401 && !path.startsWith('/auth/')) dispatchEvent(new Event('session-ended'))
+    throw errorFrom(response.status, await response.json().catch(() => null))
+  }
+  return response.status === 204 ? (undefined as T) : response.json()
+}
+
+export const get = <T>(path: string) => call<T>('GET', path)
+export const e = encodeURIComponent
+
+/** Not with fetch, because that does not tell how much has been sent. */
+export function upload(path: string, file: File, onProgress: (share: number) => void): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('PUT', BASE + path)
+    xhr.upload.onprogress = (event) => onProgress(event.loaded / (event.total || 1))
+    xhr.onload = () => {
+      if (xhr.status < 300) return resolve()
+      let parsed: unknown = null
+      try { parsed = JSON.parse(xhr.responseText) } catch { /* not from the API */ }
+      reject(errorFrom(xhr.status, parsed))
+    }
+    xhr.onerror = () => reject(new ApiError(0, OFFLINE))
+    xhr.send(file)
+  })
+}

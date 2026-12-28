@@ -41,6 +41,7 @@ class Step(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: ClassVar[str]
     short: ClassVar[str | None] = None  # field for the short form: `wait: 500ms`
+    slow: ClassVar[bool] = False  # can take minutes, so its start is reported too
 
     def needs(self, project: Project) -> set[str]:
         """What the bench must have: debugger, uds, rail:KL30, line:WAKEUP, bus:body, remote:host"""

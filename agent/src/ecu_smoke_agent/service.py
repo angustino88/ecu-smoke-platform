@@ -73,9 +73,9 @@ class Agent:
             (folder / "payload.json").write_text(json.dumps(lease), encoding="utf-8")
             run.work()
         except Offline as error:
-            run.fail(f"The files could not be loaded: {error}")
+            run.fail(f"The files could not be loaded: {error}", unsafe=False)
         except (Refused, OSError, ValueError, tarfile.TarError) as error:
-            run.fail(f"The run could not start: {error}")
+            run.fail(f"The run could not start: {error}", unsafe=False)
         run.deliver()
         log.info("Run %s has ended", lease["run"])
 
@@ -178,9 +178,10 @@ class _Run:
         except subprocess.TimeoutExpired:
             end_tree(worker)
 
-    def fail(self, reason: str) -> None:
+    def fail(self, reason: str, unsafe: bool = True) -> None:
+        """`unsafe`: the bench has already worked, so somebody has to look at it."""
         log.error(reason)
-        outcome = {"verdict": "error", "reason": reason, "unsafe": True}
+        outcome = {"verdict": "error", "reason": reason, "unsafe": unsafe}
         (self.folder / "outcome.json").write_text(json.dumps(outcome), encoding="utf-8")
 
     # ---- To the server

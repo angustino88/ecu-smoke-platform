@@ -5,6 +5,9 @@ description = "Runs the tests of the ECU smoke test server on a bench PC"
 requires-python = ">=3.14"
 dependencies = ["ecu-smoke", "httpx>=0.28"]
 
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.8"]
+
 [project.scripts]
 ecu-smoke-agent = "ecu_smoke_agent.cli:main"
 
@@ -14,6 +17,9 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 100

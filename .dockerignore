@@ -1,0 +1,11 @@
+**/node_modules
+**/dist
+**/__pycache__
+**/.venv
+**/*.egg-info
+**/.pytest_cache
+**/.ruff_cache
+.git
+.env
+certs
+backend/data

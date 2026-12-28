@@ -1,0 +1,172 @@
+"""The agent with a server that only exists in the test. backend/tests has the two real ones."""
+
+import hashlib
+import io
+import json
+import tarfile
+import threading
+from pathlib import Path
+
+import pytest
+import yaml
+
+from ecu_smoke_agent import service
+from ecu_smoke_agent.client import Offline, Refused
+from ecu_smoke_agent.service import Agent
+
+BENCH = {
+    "bench": "sim",
+    "simulation": "demo",
+    "buses": {"body": {"interface": "virtual", "channel": "agent-tests"}},
+}
+HEX = b":00000001FF\n"
+
+
+class Server:
+    def __init__(self) -> None:
+        self.runs: list[dict] = []
+        self.received: list[dict] = []
+        self.files: dict[str, bytes] = {}
+        self.outcomes: list[dict] = []
+        self.offline = 0  # so many requests find no server
+        self.gone = False
+        self.cancel = False
+        self.build = HEX
+
+    def _reach(self) -> None:
+        if self.offline > 0:
+            self.offline -= 1
+            raise Offline("no cable")
+        if self.gone:
+            raise Refused(404, "gone")
+
+    def lease(self, info):
+        return self.runs.pop(0) if self.runs else None
+
+    def events(self, run, events):
+        self._reach()
+        self.received += events
+        last = max((e["number"] for e in self.received), default=0)
+        return {"last": last, "cancel": self.cancel, "answers": {}}
+
+    def download(self, run, what, target: Path):
+        self._reach()
+        if what != "assets":
+            target.write_bytes(self.build)
+            return
+        with tarfile.open(target, "w:gz") as tar:
+            for name, content in {
+                "benches/sim.yaml": BENCH,
+                "projects/demo/project.yaml": {"project": "demo"},
+                "platform/set.yaml": {"name": "P", "version": "1.0.0"},
+            }.items():
+                data = yaml.safe_dump(content).encode()
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+
+    def upload(self, run, file: Path):
+        self._reach()
+        self.files[file.name] = file.read_bytes()
+
+    def finish(self, run, outcome):
+        self._reach()
+        self.outcomes.append(outcome)
+
+
+def lease(steps: list, number: int = 1, build: dict | None = None) -> dict:
+    return {
+        "run": number,
+        "token": "t",
+        "kind": "pipeline",
+        "project": "demo",
+        "snapshot": "abc",
+        "bench": "sim",
+        "data": None,
+        "tests": None,
+        "pipeline": {"stages": [{"name": "Try", "steps": steps}]},
+        "variables": {},
+        "build": build,
+    }
+
+
+@pytest.fixture
+def server():
+    return Server()
+
+
+@pytest.fixture
+def agent(server, tmp_path, monkeypatch):
+    monkeypatch.setattr(service, "ALIVE", 0.2)
+    return Agent(server, tmp_path)
+
+
+def test_a_run(server, agent):
+    sha = hashlib.sha256(HEX).hexdigest()
+    file = {"id": 1, "name": "app.hex", "kind": "hex", "sha256": sha}
+    build = {"id": 7, "values": {"sw_version": "1"}, "files": [file]}
+    agent.execute(lease([{"wait": "10ms"}], build=build))
+    assert server.outcomes[0]["verdict"] == "passed", server.outcomes
+    assert [e["number"] for e in server.received] == list(range(1, len(server.received) + 1))
+    assert "report.html" in server.files
+    assert (agent.home / "builds/7/app.hex").read_bytes() == HEX
+    assert not list((agent.home / "runs").iterdir())
+
+
+def test_a_changed_build_is_not_flashed(server, agent):
+    file = {"id": 1, "name": "app.hex", "kind": "hex", "sha256": "0" * 64}
+    agent.execute(lease([{"wait": "1ms"}], build={"id": 7, "values": {}, "files": [file]}))
+    outcome = server.outcomes[0]
+    assert (outcome["verdict"], outcome["unsafe"]) == ("error", False)
+    assert "has changed on its way" in outcome["reason"]
+
+
+def test_nothing_is_lost_without_the_server(server, agent, monkeypatch):
+    prepare = agent._prepare
+
+    def then_unplug(run):
+        prepare(run)
+        server.offline = 3
+
+    monkeypatch.setattr(agent, "_prepare", then_unplug)
+    agent.execute(lease([{"wait": "10ms"}] * 5))
+    assert server.outcomes[0]["verdict"] == "passed"
+    assert sum(e["kind"] == "step" for e in server.received) == 5
+
+
+def test_cancel(server, agent):
+    server.cancel = True
+    agent.execute(lease([{"wait": "1min"}]))
+    assert server.outcomes[0]["verdict"] == "canceled"
+
+
+def test_a_run_that_the_server_no_longer_knows_stops(server, agent):
+    prepare = agent._prepare
+
+    def then_forget(run):
+        prepare(run)
+        server.gone = True
+
+    agent._prepare = then_forget
+    agent.execute(lease([{"wait": "1min"}]))
+    assert server.outcomes == []
+
+
+@pytest.mark.parametrize("finished", [True, False])
+def test_after_a_restart_of_the_pc(server, agent, finished):
+    folder = agent.home / "runs" / "5"
+    folder.mkdir()
+    payload = lease([], 5)
+    agent._prepare(payload)
+    (folder / "payload.json").write_text(json.dumps(payload))
+    event = {"number": 1, "kind": "x", "at": "", "data": {}}
+    (folder / "events.jsonl").write_text(json.dumps(event) + '\n{"number": 2, "ki')
+    if finished:
+        (folder / "outcome.json").write_text(json.dumps({"verdict": "passed"}))
+    agent.stop = threading.Event()
+    agent.stop.set()  # only what was left, no new run
+    agent.loop()
+    assert [e["number"] for e in server.received] == [1]
+    outcome = server.outcomes[0]
+    assert outcome["verdict"] == ("passed" if finished else "error")
+    assert outcome.get("unsafe", False) is not finished
