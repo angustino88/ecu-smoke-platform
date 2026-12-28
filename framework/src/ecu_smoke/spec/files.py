@@ -33,6 +33,21 @@ def _mapping(loader: _Loader, node: yaml.MappingNode) -> dict:
 _Loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _mapping)
 
 
+def parse_yaml(text: str) -> Any:
+    """For text that does not come from a file"""
+    try:
+        return yaml.load(text, _Loader)
+    except yaml.YAMLError as error:
+        raise SpecError(str(error)) from error
+
+
+def parse[M: BaseModel](model: type[M], text: str) -> M:
+    try:
+        return model.model_validate(parse_yaml(text) or {})
+    except ValidationError as error:
+        raise SpecError(problems(error)) from error
+
+
 def read_yaml(path: Path) -> Any:
     try:
         return yaml.load(path.read_text(encoding="utf-8"), _Loader)
@@ -60,8 +75,20 @@ def load[M: BaseModel](model: type[M], path: Path) -> M:
         raise SpecError(f"{path}: {problems(error)}") from error
 
 
-def load_project(path: Path) -> Project:
-    project = load(Project, path)
+OVERLAY = {"title", "values", "lists", "skip"}
+
+
+def load_project(path: Path, overlay: dict[str, Any] | None = None) -> Project:
+    """`overlay`: what people have typed in on the web page. It replaces these parts of the file."""
+    if overlay:
+        if wrong := set(overlay) - OVERLAY:
+            raise SpecError(f"{', '.join(sorted(wrong))} can only be changed in the file")
+        try:
+            project = Project.model_validate((read_yaml(path) or {}) | overlay)
+        except ValidationError as error:
+            raise SpecError(f"{path.name}: {problems(error)}") from error
+    else:
+        project = load(Project, path)
     project.folder = path.resolve().parent
     return project
 
@@ -94,14 +121,16 @@ class TestSet:
         for path in sorted(folder.rglob("*.yaml")):
             if path == info_file:
                 continue
-            content = load(TestFile, path)
-            for name, block in content.blocks.items():
-                self._new(name, path, self.blocks)
-                self.blocks[name] = block
-            for test in content.tests:
-                self._new(test.id, path, self.tests)
-                self.tests[test.id] = test
-                self.before[test.id] = info.before_each if info and test.before_each else []
+            self.add(load(TestFile, path), path, info)
+
+    def add(self, content: TestFile, path: Path, info: SetInfo | None = None) -> None:
+        for name, block in content.blocks.items():
+            self._new(name, path, self.blocks)
+            self.blocks[name] = block
+        for test in content.tests:
+            self._new(test.id, path, self.tests)
+            self.tests[test.id] = test
+            self.before[test.id] = info.before_each if info and test.before_each else []
 
     def _new(self, name: str, path: Path, known: dict) -> None:
         if name in known:
@@ -118,8 +147,10 @@ class TestSet:
         return next((info.before_each for info in self.info if info.before_each), [])
 
 
-def load_tests(folders: list[Path], project: Project | None = None) -> TestSet:
-    """The platform tests first. The folder `tests` of the project comes after them."""
+def load_tests(
+    folders: list[Path], project: Project | None = None, more: TestFile | None = None
+) -> TestSet:
+    """The platform tests, then the folder `tests` of the project, then `more` from the web."""
     result = TestSet()
     for folder in folders:
         result.add_folder(folder)
@@ -131,9 +162,12 @@ def load_tests(folders: list[Path], project: Project | None = None) -> TestSet:
             f"but the folder has {', '.join(sorted(versions))}"
         )
     own = project.path("tests") if project else None
+    known = set(result.tests)
     if own and own.is_dir():
-        known = set(result.tests)
         result.add_folder(own)
+    if more:
+        result.add(more, Path("web"))
+    if project:
         for name in set(result.tests) - known:
             if result.tests[name].before_each:
                 result.before[name] = result.before_all

@@ -228,6 +228,17 @@ Steps that run several times
 | `times` | integer | yes |  |
 | `steps` | list | yes |  |
 
+## `suite.run`
+
+Runs the tests of the platform and of the project. Only for the stages of a pipeline
+
+Short form: `suite.run: <level>`
+
+| Field | Value | Needed | Notes |
+|---|---|---|---|
+| `level` | `smoke`, `full` |  |  |
+| `only` | list |  | Components or test IDs. Empty: all |
+
 ## `t32.cpu`
 
 Starts or stops the CPU, or checks that it runs
@@ -420,6 +431,17 @@ Writes an identifier (0x2E)
 | `code` | such as `0x31` |  | Expected negative response code |
 | `did` | such as `0xF190` | yes |  |
 | `data` | such as `22 F1 90` | yes |  |
+
+## `user.confirm`
+
+Asks a person, for example to connect a cable, and waits for Yes or No
+
+Short form: `user.confirm: <message>`
+
+| Field | Value | Needed | Notes |
+|---|---|---|---|
+| `message` | string | yes |  |
+| `timeout` | such as `500ms` |  |  |
 
 ## `wait`
 

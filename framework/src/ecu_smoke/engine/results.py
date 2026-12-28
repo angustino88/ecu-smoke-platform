@@ -30,12 +30,28 @@ class TestResult:
     title: str
     component: str
     level: str
+    stage: str = ""
     verdict: str = "not run"
     reason: str = ""
     started: str = ""
     duration: float = 0.0
     steps: list[StepResult] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+
+
+@dataclass
+class StageResult:
+    """The own steps of a stage. The tests that it has started are in `RunResult.tests`."""
+
+    id: str
+    verdict: str = "not run"
+    reason: str = ""
+    started: str = ""
+    duration: float = 0.0
+    attempts: int = 0
+    steps: list[StepResult] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    row: str = ""  # as in a test
 
 
 @dataclass
@@ -51,6 +67,7 @@ class RunResult:
     devices: dict[str, str] = field(default_factory=dict)
     duration: float = 0.0
     problem: str = ""  # that ended the whole run
+    stages: list[StageResult] = field(default_factory=list)
     tests: list[TestResult] = field(default_factory=list)
 
     def counts(self, component: str | None = None) -> dict[str, int]:
@@ -62,10 +79,14 @@ class RunResult:
     def verdict(self) -> str:
         """`passed` needs at least one passed test. The counts still show what did not run."""
         counts = self.counts()
+        found = set(counts) | {stage.verdict for stage in self.stages}
         if self.problem:
-            return "canceled" if "canceled" in counts else "error"
-        for verdict in ("failed", "error", "canceled", "passed"):
-            if counts.get(verdict):
+            return "canceled" if "canceled" in found else "error"
+        order = ["failed", "error", "canceled"]
+        # A stage that could not run must never look like a success.
+        order += ["not set up"] if any(s.verdict == "not set up" for s in self.stages) else []
+        for verdict in [*order, "passed"]:
+            if verdict in found:
                 return verdict
         return "not set up"
 

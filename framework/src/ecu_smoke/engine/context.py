@@ -2,7 +2,8 @@
 
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from ecu_smoke.errors import BenchError, Canceled, CheckFailed, SmokeError
@@ -23,12 +24,14 @@ class Context:
         build: dict[str, Any] | None = None,
         cancel: threading.Event | None = None,
         log: Callable[[str], None] | None = None,
+        ask: Callable[[str, float, threading.Event], tuple[bool, str]] | None = None,
     ) -> None:
         self.bench = bench
         self.project = bench.project
         self.build = build or {}
         self.cancel = cancel or threading.Event()
         self.log = log or (lambda text: None)
+        self._ask = ask
         self.powered_at = float("-inf")
         self.start_test(float("inf"))
 
@@ -37,6 +40,25 @@ class Context:
         self._undo: list[tuple[str, Callable[[], Any], bool]] = []
         self._timeout = timeout
         self._deadline = time.monotonic() + timeout
+
+    @contextmanager
+    def nested(self) -> Iterator[None]:
+        """A test within a stage: it has own saved values, own changes to undo and own time."""
+        kept = self.saved, self._undo, self._timeout, self._deadline
+        try:
+            yield
+        finally:
+            self.saved, self._undo, self._timeout, self._deadline = kept
+
+    def ask(self, message: str, timeout: float) -> tuple[bool, str]:
+        """Whether the answer is Yes, and who has answered. The waiting time does not count."""
+        if not self._ask:
+            raise BenchError("there is nobody to ask in this run")
+        start = time.monotonic()
+        try:
+            return self._ask(message, timeout, self.cancel)
+        finally:
+            self._deadline += time.monotonic() - start
 
     def start_teardown(self) -> None:
         """A test that ran out of time still gets time to tidy up."""

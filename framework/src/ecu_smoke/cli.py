@@ -1,6 +1,7 @@
 """Command `ecu-smoke`"""
 
 import argparse
+import getpass
 import json
 import logging
 import signal
@@ -40,6 +41,13 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("-o", "--output", type=Path, help="folder for the report and the bus log")
     run.add_argument("--build", action="append", default=[], metavar="NAME=VALUE")
     run.add_argument("--defect", action="append", default=[], help="breaks the simulated ECU")
+    pipeline = add(
+        "pipeline", "Runs a pipeline without the server", "tests", "project", "bench", "run"
+    )
+    pipeline.add_argument("file", type=Path, help="pipeline file")
+    pipeline.add_argument("-o", "--output", type=Path, help="folder for the report and the bus log")
+    pipeline.add_argument("--build", action="append", default=[], metavar="NAME=VALUE")
+    pipeline.add_argument("--set", action="append", default=[], metavar="VARIABLE=VALUE")
     add("validate", "Checks all files without a bench", "tests", "project", "bench", "choice")
     spec = add("spec", "Writes the test specification", "tests")
     spec.add_argument("-p", "--project", type=Path, help="also the tests of this project")
@@ -48,7 +56,7 @@ def _parser() -> argparse.ArgumentParser:
     steps = add("steps", "Lists all steps that a test can use")
     steps.add_argument("--markdown", action="store_true")
     schema = add("schema", "Writes the JSON schema of a file, for the help in an editor")
-    schema.add_argument("kind", choices=["tests", "project", "bench", "steps"])
+    schema.add_argument("kind", choices=["tests", "project", "bench", "pipeline", "steps"])
     return parser
 
 
@@ -66,16 +74,26 @@ def main(arguments: list[str] | None = None) -> int:
         return WRONG_FILES
 
 
-def _load(args):
+def _pairs(items: list[str]) -> dict[str, str]:
+    if wrong := [item for item in items if "=" not in item]:
+        raise SmokeError(f"write NAME=VALUE, not {wrong[0]}")
+    return dict(item.split("=", 1) for item in items)
+
+
+def _files(args):
     from ecu_smoke.engine.plan import Planner
     from ecu_smoke.spec.files import load_bench, load_project, load_tests
 
     project = load_project(args.project)
     bench = load_bench(args.bench) if args.bench else None
     tests = load_tests(args.tests, project)
-    build = dict(item.split("=", 1) for item in getattr(args, "build", []) if "=" in item)
-    planned = Planner(tests, project, build).plan(bench, args.level, args.only)
-    return project, bench, tests, build, planned
+    build = _pairs(getattr(args, "build", []))
+    return project, bench, tests, build, Planner(tests, project, build)
+
+
+def _load(args):
+    *files, planner = _files(args)
+    return *files, planner.plan(files[1], args.level, args.only)
 
 
 def _print_problems(planned) -> int:
@@ -97,35 +115,63 @@ def _validate(args) -> int:
 
 def _run(args) -> int:
     from ecu_smoke.bench import Bench
-    from ecu_smoke.engine.runner import Runner
-    from ecu_smoke.report.html import write
 
     project, config, tests, build, planned = _load(args)
     if any(item.status == "invalid" for item in planned):
         _print_problems(planned)
         return WRONG_FILES
+    bench = Bench(config, project, _output(args, project))
+    if args.defect:
+        bench.break_simulation(args.defect)
+    return _finish(bench, tests, build, lambda runner: runner.run(planned))
+
+
+def _output(args, project) -> Path:
     stamp = f"{datetime.now():%Y-%m-%d_%H%M%S}"
     output = args.output or Path("results") / f"{project.project}_{stamp}"
     output.mkdir(parents=True, exist_ok=True)
-    bench = Bench(config, project, output)
-    if args.defect:
-        bench.break_simulation(args.defect)
+    return output
+
+
+def _finish(bench, tests, build, run) -> int:
+    from ecu_smoke.engine.runner import Runner
+    from ecu_smoke.report.html import write
 
     cancel = threading.Event()
     signal.signal(signal.SIGINT, lambda *_: cancel.set())
 
     def show(kind, data):
-        if kind == "test_finished":
+        if kind in ("test_finished", "stage_finished"):
+            what = f"{data['test']}  {data['title']}" if "test" in data else f"= {data['stage']}"
             reason = f"  {data['reason']}" if data["reason"] else ""
-            print(f"{data['verdict']:11} {data['test']}  {data['title']}{reason}", flush=True)
+            print(f"{data['verdict']:11} {what}{reason}", flush=True)
 
-    result = Runner(bench, tests, build, cancel, show).run(planned)
-    report = write(result, output)
+    result = run(Runner(bench, tests, build, cancel, show, _ask if sys.stdin.isatty() else None))
+    report = write(result, bench.output)
     counts = ", ".join(f"{number} {verdict}" for verdict, number in result.counts().items())
     if result.problem:
         print(f"Error: {result.problem}")
     print(f"\n{result.verdict.upper()}: {counts} in {result.duration:.1f} s\nReport: {report}")
     return 0 if result.verdict == "passed" else 1
+
+
+def _ask(message: str, timeout: float, cancel: threading.Event) -> tuple[bool, str]:
+    return input(f"{message} [y/n] ").strip().lower().startswith("y"), getpass.getuser()
+
+
+def _pipeline(args) -> int:
+    from ecu_smoke.bench import Bench
+    from ecu_smoke.spec.files import load
+    from ecu_smoke.spec.models import Pipeline
+
+    project, config, tests, build, planner = _files(args)
+    stages = planner.plan_pipeline(load(Pipeline, args.file), _pairs(args.set), config)
+    if wrong := [stage for stage in stages if stage.status == "invalid"]:
+        for stage in wrong:
+            print(f"invalid     {stage.stage.name}: {stage.reason}")
+        return WRONG_FILES
+    bench = Bench(config, project, _output(args, project))
+    return _finish(bench, tests, build, lambda runner: runner.run_pipeline(stages))
 
 
 def _spec(args) -> int:
@@ -166,13 +212,14 @@ def _steps(args) -> int:
 
 
 def _schema(args) -> int:
-    from ecu_smoke.spec.models import BenchConfig, Project, TestFile
+    from ecu_smoke.spec.models import BenchConfig, Pipeline, Project, TestFile
     from ecu_smoke.steps import steps
 
     if args.kind == "steps":
         found = {name: cls.model_json_schema() for name, cls in steps().items()}
     else:
-        model = {"tests": TestFile, "project": Project, "bench": BenchConfig}[args.kind]
+        models = {"tests": TestFile, "project": Project, "bench": BenchConfig, "pipeline": Pipeline}
+        model = models[args.kind]
         found = model.model_json_schema()
     print(json.dumps(found, indent=1))
     return 0

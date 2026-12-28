@@ -29,29 +29,7 @@ pre { background:var(--panel); padding:8px; margin:4px 0; overflow-x:auto; font-
 </head>
 <body>
 {% macro verdict(v) %}<span class="v {{ v|replace(' ', '') }}">{{ v }}</span>{% endmacro %}
-<h1>{{ run.project }}: {{ verdict(run.verdict) }}</h1>
-<div class="soft">Bench {{ run.bench }}{% if run.simulated %} (simulated ECU, not real hardware){% endif %},
-{{ run.started[:19]|replace('T', ' ') }} UTC, {{ '%.1f'|format(run.duration) }} s,
-{{ run.tests_version }}, framework {{ run.framework }}</div>
-{% if run.problem %}<p class="reason error">{{ run.problem }}</p>{% endif %}
-
-<h2>Components</h2>
-<div class="scroll"><table>
-<tr><th>Component</th>{% for v in run.counts() %}<th>{{ v }}</th>{% endfor %}</tr>
-{% for short, name, counts in components %}
-<tr><td>{{ short }}{% if name != short %} <span class="soft">{{ name }}</span>{% endif %}</td>
-{% for v in run.counts() %}<td>{{ counts.get(v, '') }}</td>{% endfor %}</tr>
-{% endfor %}
-</table></div>
-
-{% for short, name, counts in components %}
-<h2>{{ name }}</h2>
-{% for t in run.tests if t.component == short %}
-<details{% if t.verdict in ('failed', 'error') %} open{% endif %}>
-<summary>{{ verdict(t.verdict) }}<span class="title">{{ t.id }}{% if t.row %} <b>{{ t.row }}</b>{% endif %}
- {{ t.title }}</span><span class="soft">{% if t.duration %}{{ '%.2f'|format(t.duration) }} s{% endif %}</span></summary>
-{% if t.reason %}<p class="reason {{ t.verdict|replace(' ', '') }}">{{ t.reason }}</p>{% endif %}
-{% for w in t.warnings %}<p class="reason error">Clean up: {{ w }}</p>{% endfor %}
+{% macro steps(t) %}
 {% if t.steps %}<div class="scroll"><table>
 <tr><th>Step</th><th>Expected</th><th>Result</th><th>Start</th></tr>
 {% for s in t.steps %}
@@ -61,6 +39,46 @@ pre { background:var(--panel); padding:8px; margin:4px 0; overflow-x:auto; font-
 <td class="n">{{ '%.3f'|format(s.start) }}</td></tr>
 {% endfor %}
 </table></div>{% endif %}
+{% endmacro %}
+<h1>{{ run.project }}: {{ verdict(run.verdict) }}</h1>
+<div class="soft">Bench {{ run.bench }}{% if run.simulated %} (simulated ECU, not real hardware){% endif %},
+{{ run.started[:19]|replace('T', ' ') }} UTC, {{ '%.1f'|format(run.duration) }} s,
+{{ run.tests_version }}, framework {{ run.framework }}</div>
+{% if run.problem %}<p class="reason error">{{ run.problem }}</p>{% endif %}
+
+{% if run.stages %}
+<h2>Stages</h2>
+{% for t in run.stages %}
+<details{% if t.verdict in ('failed', 'error') %} open{% endif %}>
+<summary>{{ verdict(t.verdict) }}<span class="title">{{ t.id }}{% if t.attempts > 1 %} <span class="soft">{{ t.attempts }} tries</span>{% endif %}</span>
+<span class="soft">{% if t.duration %}{{ '%.2f'|format(t.duration) }} s{% endif %}</span></summary>
+{% if t.reason %}<p class="reason {{ t.verdict|replace(' ', '') }}">{{ t.reason }}</p>{% endif %}
+{% for w in t.warnings %}<p class="reason error">Clean up: {{ w }}</p>{% endfor %}
+{{ steps(t) }}
+</details>
+{% endfor %}
+{% endif %}
+
+{% if components %}
+<h2>Components</h2>
+<div class="scroll"><table>
+<tr><th>Component</th>{% for v in run.counts() %}<th>{{ v }}</th>{% endfor %}</tr>
+{% for short, name, counts in components %}
+<tr><td>{{ short }}{% if name != short %} <span class="soft">{{ name }}</span>{% endif %}</td>
+{% for v in run.counts() %}<td>{{ counts.get(v, '') }}</td>{% endfor %}</tr>
+{% endfor %}
+</table></div>
+{% endif %}
+
+{% for short, name, counts in components %}
+<h2>{{ name }}</h2>
+{% for t in run.tests if t.component == short %}
+<details{% if t.verdict in ('failed', 'error') %} open{% endif %}>
+<summary>{{ verdict(t.verdict) }}<span class="title">{{ t.id }}{% if t.row %} <b>{{ t.row }}</b>{% endif %}
+ {{ t.title }}</span><span class="soft">{% if t.duration %}{{ '%.2f'|format(t.duration) }} s{% endif %}</span></summary>
+{% if t.reason %}<p class="reason {{ t.verdict|replace(' ', '') }}">{{ t.reason }}</p>{% endif %}
+{% for w in t.warnings %}<p class="reason error">Clean up: {{ w }}</p>{% endfor %}
+{{ steps(t) }}
 </details>
 {% endfor %}
 {% endfor %}

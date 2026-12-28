@@ -3,19 +3,21 @@
 import threading
 import time
 import traceback
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
 import ecu_smoke
 from ecu_smoke.bench import Bench
 from ecu_smoke.engine.context import Context
-from ecu_smoke.engine.plan import PlannedStep, PlannedTest, validate
-from ecu_smoke.engine.results import RunResult, StepResult, TestResult
-from ecu_smoke.errors import Canceled, CheckFailed, SmokeError
+from ecu_smoke.engine.plan import PlannedStage, PlannedStep, PlannedTest, validate
+from ecu_smoke.engine.results import RunResult, StageResult, StepResult, TestResult
+from ecu_smoke.errors import BenchError, Canceled, CheckFailed, SmokeError
 from ecu_smoke.spec.files import TestSet
 from ecu_smoke.spec.variables import resolve
 
+type Result = TestResult | StageResult
 type Listener = Callable[[str, dict[str, Any]], None]
 
 
@@ -37,7 +39,8 @@ def _reason(error: Exception) -> str:
 
 
 class Runner:
-    """`listener` gets each event while the run goes on: test_started, step, test_finished."""
+    """`listener` gets each event while the run goes on: stage_started, test_started, step,
+    test_finished, stage_finished."""
 
     def __init__(
         self,
@@ -46,16 +49,45 @@ class Runner:
         build: dict[str, Any] | None = None,
         cancel: threading.Event | None = None,
         listener: Listener | None = None,
+        ask: Callable[[str, float, threading.Event], tuple[bool, str]] | None = None,
     ) -> None:
         self.bench = bench
         self.tests = tests
         self.build = bench.project.build | (build or {})
         self._emit = listener or (lambda kind, data: None)
         self._lines: list[str] = []
-        self.ctx = Context(bench, self.build, cancel, self._lines.append)
+        self.ctx = Context(bench, self.build, cancel, self._lines.append, ask)
 
     def run(self, planned: Iterable[PlannedTest]) -> RunResult:
-        planned = list(planned)
+        with self._connected() as result:
+            self._tests(planned, result)
+        return result
+
+    def run_pipeline(self, stages: Iterable[PlannedStage]) -> RunResult:
+        with self._connected() as result:
+            good, canceled = True, False
+            for planned in stages:
+                stage = StageResult(planned.stage.name)
+                result.stages.append(stage)
+                wanted = {"success": good, "failure": not good, "always": True}[planned.stage.when]
+                if result.problem:
+                    stage.reason = result.problem
+                elif canceled:
+                    stage.verdict, stage.reason = "canceled", "the run was canceled"
+                elif not wanted:
+                    stage.reason = f"runs only after {planned.stage.when}"
+                elif planned.status != "ready":
+                    stage.verdict, stage.reason, good = planned.status, planned.reason, False
+                else:
+                    self._emit("stage_started", {"stage": stage.id})
+                    self._stage(planned, stage, result)
+                    canceled = stage.verdict == "canceled"
+                    good = good and stage.verdict == "passed"
+                self._emit("stage_finished", {"stage": stage.id} | _short(stage))
+        return result
+
+    @contextmanager
+    def _connected(self) -> Iterator[RunResult]:
         result = RunResult(
             project=self.bench.project.project,
             bench=self.bench.config.bench,
@@ -67,40 +99,84 @@ class Runner:
             components={k: v for i in self.tests.info for k, v in i.components.items()},
         )
         start = time.monotonic()
-        stop, stop_verdict = "", "not run"
         try:
-            self.bench.connect()
-            result.devices = {d.name: d.identify() for d in self.bench.devices.values()}
-            result.devices |= {n: b.identify() for n, b in self.bench.buses.items()}
-        except Exception as error:
-            result.problem = stop = _reason(error)
-        try:
-            for item in planned:
-                test = TestResult(
-                    item.test.id,
-                    item.row,
-                    item.test.title,
-                    item.test.component,
-                    item.test.level,
-                )
-                result.tests.append(test)
-                if item.status != "ready":
-                    test.verdict = "error" if item.status == "invalid" else item.status
-                    test.reason = item.reason
-                elif stop:
-                    test.verdict, test.reason = stop_verdict, stop
-                else:
-                    self._emit("test_started", {"test": item.key, "title": test.title})
-                    self._test(item, test)
-                    if test.verdict == "canceled":
-                        stop, stop_verdict = test.reason, "canceled"
-                    elif test.component in self.tests.gates and test.verdict in ("failed", "error"):
-                        stop = f"{item.key} has {test.verdict}, so the rest was not started"
-                self._emit("test_finished", _short(test))
+            try:
+                self.bench.connect()
+                result.devices = {d.name: d.identify() for d in self.bench.devices.values()}
+                result.devices |= {n: b.identify() for n, b in self.bench.buses.items()}
+            except Exception as error:
+                result.problem = _reason(error)
+            yield result
         finally:
             self.bench.close()
         result.duration = round(time.monotonic() - start, 3)
-        return result
+
+    def _stage(self, planned: PlannedStage, stage: StageResult, result: RunResult) -> None:
+        stage.started = _now()
+        begin = time.monotonic()
+        for _ in range(planned.stage.retries + 1):
+            stage.attempts += 1
+            stage.verdict, stage.reason = "passed", ""
+            self._start = begin
+            self.ctx.start_test(planned.stage.timeout)
+            try:
+                for step in planned.steps:
+                    if step.name == "suite.run":
+                        with self.ctx.nested():
+                            self._suite(step, stage, result)
+                        self._start = begin
+                    else:
+                        self._steps([step], stage, "steps", 0)
+            except Exception as error:
+                stage.verdict, stage.reason = _verdict(error), _reason(error)
+            stage.warnings += self.ctx.clean_up() + self._end_session()
+            if stage.verdict in ("passed", "canceled"):
+                break
+        stage.duration = round(time.monotonic() - begin, 3)
+
+    def _suite(self, step: PlannedStep, stage: StageResult, result: RunResult) -> None:
+        tests = self._tests(step.tests, result, stage.id)
+        found = [t.verdict for t in tests]
+        shown = StepResult(step.name, *step.text, 0, "steps", "passed")
+        shown.detail = ", ".join(f"{found.count(v)} {v}" for v in dict.fromkeys(found))
+        stage.steps.append(shown)
+        for verdict, error in (
+            ("canceled", Canceled("the run was canceled")),
+            ("failed", CheckFailed(f"tests: {shown.detail}")),
+            ("error", BenchError(f"tests: {shown.detail}")),
+        ):
+            if verdict in found:
+                shown.verdict = verdict
+                raise error
+        if "passed" not in found:
+            shown.verdict = "error"
+            raise BenchError("not one test could run, see the reasons")
+
+    def _tests(
+        self, planned: Iterable[PlannedTest], result: RunResult, stage: str = ""
+    ) -> list[TestResult]:
+        stop, stop_verdict = result.problem, "not run"
+        tests = []
+        for item in planned:
+            test = TestResult(
+                item.test.id, item.row, item.test.title, item.test.component, item.test.level, stage
+            )
+            tests.append(test)
+            result.tests.append(test)
+            if item.status != "ready":
+                test.verdict = "error" if item.status == "invalid" else item.status
+                test.reason = item.reason
+            elif stop:
+                test.verdict, test.reason = stop_verdict, stop
+            else:
+                self._emit("test_started", {"test": item.key, "title": test.title})
+                self._test(item, test)
+                if test.verdict == "canceled":
+                    stop, stop_verdict = test.reason, "canceled"
+                elif test.component in self.tests.gates and test.verdict in ("failed", "error"):
+                    stop = f"{item.key} has {test.verdict}, so the rest was not started"
+            self._emit("test_finished", _short(test))
+        return tests
 
     def _test(self, item: PlannedTest, test: TestResult) -> None:
         test.started = _now()
@@ -138,7 +214,7 @@ class Runner:
             return [str(error)]
         return []
 
-    def _steps(self, steps: list[PlannedStep], test: TestResult, phase: str, depth: int) -> None:
+    def _steps(self, steps: list[PlannedStep], test: Result, phase: str, depth: int) -> None:
         for step in steps:
             self.ctx.alive()
             if step.children or step.name in ("group", "repeat"):
@@ -158,7 +234,7 @@ class Runner:
             else:
                 self._step(step, test, phase, depth)
 
-    def _step(self, step: PlannedStep, test: TestResult, phase: str, depth: int) -> None:
+    def _step(self, step: PlannedStep, test: Result, phase: str, depth: int) -> None:
         result = StepResult(step.name, *step.text, depth, phase, "passed")
         test.steps.append(result)
         self._lines.clear()
@@ -182,6 +258,6 @@ class Runner:
             self._emit("step", {"test": key} | vars(result))
 
 
-def _short(test: TestResult) -> dict[str, Any]:
+def _short(test: Result) -> dict[str, Any]:
     data = {k: v for k, v in vars(test).items() if k != "steps"}
     return data | {"test": f"{test.id}[{test.row}]" if test.row else test.id}

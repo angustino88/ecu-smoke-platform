@@ -11,7 +11,7 @@ from pathlib import Path
 from ecu_smoke.errors import BenchError, Canceled
 
 
-def _end_tree(process: subprocess.Popen) -> None:
+def end_tree(process: subprocess.Popen) -> None:
     if sys.platform == "win32":
         subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True)
     else:
@@ -44,7 +44,7 @@ def run_command(
     while process.poll() is None:
         canceled = cancel is not None and cancel.is_set()
         if canceled or time.monotonic() > end:
-            _end_tree(process)
+            end_tree(process)
             process.wait()
             reader.join(2)
             if canceled:

@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from ecu_smoke.can.database import Database
 from ecu_smoke.errors import NotSetUp, SpecError
 from ecu_smoke.spec.files import TestSet, problems
-from ecu_smoke.spec.models import BenchConfig, ListSource, Project, TestCase
+from ecu_smoke.spec.models import BenchConfig, ListSource, Pipeline, Project, Stage, TestCase
 from ecu_smoke.spec.variables import has_saved, resolve
 from ecu_smoke.steps import Step, steps
 
@@ -24,6 +24,7 @@ class PlannedStep:
     model: Step | None = None  # None: `${saved...}` is only known in the run
     children: list[PlannedStep] = field(default_factory=list)
     times: int = 1
+    tests: list[PlannedTest] = field(default_factory=list)  # of `suite.run`
 
     @property
     def text(self) -> tuple[str, str]:
@@ -88,10 +89,20 @@ def capabilities(bench: BenchConfig) -> set[str]:
     return found
 
 
+@dataclass
+class PlannedStage:
+    stage: Stage
+    status: Status = "ready"
+    reason: str = ""
+    steps: list[PlannedStep] = field(default_factory=list)
+    needs: set[str] = field(default_factory=set)
+
+
 class Planner:
     def __init__(self, tests: TestSet, project: Project, build: dict[str, Any] | None = None):
         self.tests = tests
         self.project = project
+        self._in_pipeline = False
         self.databases = {
             name: Database(bus, project.path(bus.database)) for name, bus in project.buses.items()
         }
@@ -191,6 +202,43 @@ class Planner:
             planned.status, planned.reason = "invalid", str(error)
         return planned
 
+    # ---- Pipelines
+
+    def plan_pipeline(
+        self,
+        pipeline: Pipeline,
+        variables: dict[str, Any] | None = None,
+        bench: BenchConfig | None = None,
+    ) -> list[PlannedStage]:
+        given = variables or {}
+        if unknown := set(given) - set(pipeline.variables):
+            raise SpecError(f"the pipeline has no variable {', '.join(sorted(unknown))}")
+        scope = self._scope | {"row": {}, "var": pipeline.variables | given}
+        result = []
+        for stage in pipeline.stages:
+            planned = PlannedStage(stage)
+            result.append(planned)
+            try:
+                self._in_pipeline = True
+                planned.steps = self._steps(stage.steps, scope, planned.needs, "steps")
+                for step in planned.steps:
+                    if step.name == "suite.run":
+                        step.tests = self.plan(bench, step.model.level, step.model.only)
+                        wrong = [t for t in step.tests if t.status == "invalid"]
+                        if wrong:
+                            raise SpecError(f"{wrong[0].key}: {wrong[0].reason}")
+            except NotSetUp as error:
+                planned.status, planned.reason = "not set up", str(error)
+            except SpecError as error:
+                planned.status, planned.reason = "invalid", str(error)
+            finally:
+                self._in_pipeline = False
+            missing = planned.needs - capabilities(bench) if bench else set()
+            if planned.status == "ready" and missing:
+                planned.status = "not set up"
+                planned.reason = f"the bench has no {', '.join(sorted(missing))}"
+        return result
+
     # ---- Steps
 
     def _steps(
@@ -231,6 +279,8 @@ class Planner:
                 self._steps(inner, scope, needs, f"{here}.{name}", depth + 1),
                 getattr(model, "times", 1),
             )
+        if name == "suite.run" and (depth or not self._in_pipeline):
+            raise SpecError("suite.run belongs directly into a stage of a pipeline")
         args = resolve(args, scope)
         if has_saved(args):
             unknown = set(args) - set(steps()[name].model_fields)

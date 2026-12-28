@@ -3,11 +3,15 @@
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
 from ecu_smoke.spec.types import CanId, Did, Dtc, Duration
 
-Steps = list[dict[str, Any]]
+# `- power.on` is the same as `- power.on: {}`
+RawStep = Annotated[
+    dict[str, Any], BeforeValidator(lambda v: {v: None} if isinstance(v, str) else v)
+]
+Steps = list[RawStep]
 TestId = Annotated[str, Field(pattern=r"^[A-Z][A-Z0-9]*(-[A-Z0-9]+)*-\d{3}$")]
 
 
@@ -70,6 +74,38 @@ class SetInfo(Model):
     components: dict[str, str] = Field({}, description="Short name and full name")
     gate: str | None = Field(None, description="Component whose failure stops the rest of the run")
     before_each: Steps = []
+
+
+# ---- Pipeline
+
+
+class Stage(Model):
+    name: Annotated[str, Field(min_length=1, max_length=60)]
+    when: Literal["success", "failure", "always"] = Field(
+        "success", description="Runs if everything before was successful, if not, or always"
+    )
+    retries: int = Field(0, ge=0, le=5, description="More tries after a failure or an error")
+    timeout: Duration = Field("2h", validate_default=True)
+    steps: Annotated[Steps, Field(min_length=1)]
+
+
+class Pipeline(Model):
+    title: str = ""
+    description: str = ""
+    variables: dict[str, str | int | float | bool] = Field(
+        {}, description="For ${var.name}. The start of a run can change them"
+    )
+    stages: Annotated[list[Stage], Field(min_length=1)]
+
+    @model_validator(mode="after")
+    def _names(self) -> Pipeline:
+        names = [stage.name for stage in self.stages]
+        if len(set(names)) < len(names):
+            raise ValueError("every stage needs an own name")
+        for stage in self.stages:
+            if stage.retries and any("suite.run" in step for step in stage.steps):
+                raise ValueError(f"{stage.name}: a stage with tests cannot have retries")
+        return self
 
 
 # ---- Project
