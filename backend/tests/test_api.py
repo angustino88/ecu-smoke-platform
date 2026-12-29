@@ -3,10 +3,11 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from conftest import Person, upload
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from app import jobs
 from app.main import app
-from app.models import Bench, Run, Schedule, utcnow
+from app.models import Bench, Run, Schedule, Snapshot, utcnow
 from app.services import builds, runs
 from app.services.errors import ServiceError
 from app.services.schedules import next_time
@@ -128,6 +129,9 @@ def test_a_shared_test_is_adjusted_for_this_project(tester):
     assert found["adjusted"] == ["web: This ECU starts slowly"]
     assert (found["values"][0]["value"], found["values"][0]["origin"]) == ("2s", "web")
     assert found["links"] == {"CB-1": "https://alm.example.com/1"}
+    start = tester.get("/projects/demo/data")["values"][0]
+    assert start["value"] == "800ms", "all other tests keep the value of the project"
+    assert start["only"] == [{"test": "BASE-001", "value": "2s", "from": "web"}]
     [listed] = tester.get("/projects/demo/tests")
     assert (listed["level"], listed["owner"]) == ("full", "Base team")
     page = tester.http.get("/api/v1/projects/demo/specification")
@@ -141,6 +145,18 @@ def test_the_layers_of_a_project_are_listed(viewer):
         ("P", "1.0.0", "Base team"),
         ("OEM A", "2.0.0", "Team OEM A"),
     ]
+    assert project["components"] == {"BASE": "Base", "OEMA": "Requirements of OEM A"}
+
+
+def test_a_commit_that_an_older_server_has_loaded(viewer, database):
+    with database() as s:
+        snapshot = s.scalar(select(Snapshot))
+        content = snapshot.content["projects"]["demo"]
+        old = {k: v for k, v in content.items() if k not in ("layers", "components")}
+        snapshot.content = snapshot.content | {"projects": {"demo": old}}
+        s.commit()
+    [project] = viewer.get("/projects")["projects"]
+    assert (project["layers"], project["components"]) == ([], {})
 
 
 def test_builds(tester, viewer):

@@ -41,7 +41,13 @@ PROJECT = {
     "layers": ["../../customers/oem-a"],
 }
 CUSTOMER = {
-    "set.yaml": "{name: OEM A, version: 2.0.0, team: Team OEM A, needs: {platform: '>=1,<2'}}",
+    "set.yaml": """
+name: OEM A
+version: 2.0.0
+team: Team OEM A
+needs: {platform: ">=1,<2"}
+components: {OEMA: Requirements of OEM A}
+""",
     "defaults.yaml": """
 values: {start: 900ms, pause: 2ms}
 references: {BASE-001: [CB-1]}

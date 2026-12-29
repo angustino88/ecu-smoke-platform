@@ -1,16 +1,18 @@
 import { useQuery } from '@tanstack/react-query'
-import { ChevronDown, Copy, FlaskConical, History, Pencil, Trash2, X } from 'lucide-react'
+import { ChevronDown, Copy, ExternalLink, FlaskConical, History, Pencil, SlidersHorizontal, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
 import { call, e, get, type Run, type Step, type TestContent, type TestDetail, type TestRow } from '../api'
-import { useApp, useBenches, useCanEdit, useNames, useReload, useSteps } from '../data'
+import { useApp, useBenches, useCanEdit, useLayers, useNames, useReload, useSteps } from '../data'
 import { go, inProject, runPath, saved, testPath, useQueryState, useUnsaved } from '../router'
 import { hexed } from '../steps/form'
 import { StepList } from '../steps/StepList'
 import { Yaml } from '../steps/Yaml'
 import { Dialog, Fact, Failure, Field, IconButton, Loading, Menu, Page, Panel, SaveButton, sure, Tabs, Tag, Time, toast, useAction } from '../ui'
+import { AdjustDialog } from './AdjustDialog'
+import { DATA_KEYS, useProjectData } from './DataPage'
+import { adjustedBy, isOwn, whole, written } from './layers'
 import { ResultRows } from './RunTestsView'
 import { TestHistory, TestTrends } from './TestHistory'
-import { ORIGIN } from './TestsPage'
 import { Versions } from './Versions'
 
 const NEW: TestContent = { id: '', title: '', steps: [] }
@@ -32,15 +34,18 @@ export function TestPage({ id }: { id: string }) {
 const PART: Record<string, string> = { before: 'Before the test', steps: 'Test', after: 'After the test' }
 
 function Detail({ id, test, onEdit }: { id: string; test: TestDetail; onEdit: () => void }) {
-  const { project, projects } = useApp()
+  const { project } = useApp()
+  const { layers, components, nameOf } = useLayers()
   const canEdit = useCanEdit()
   const reload = useReload()
   const [query, setQuery] = useQueryState()
+  const [adjusting, setAdjusting] = useState(false)
   const [trying, setTrying] = useState(false)
   const [versions, setVersions] = useState(false)
   const { error, act } = useAction()
   const { content } = test
-  const web = test.origin === 'web'
+  const web = test.layer === 'web'
+  const layer = layers.find((l) => l.key === test.layer) // only of a shared test
   const tab = query.get('tab') ?? 'specification'
   const component = test.results[0]?.component
   const remove = async () => {
@@ -50,6 +55,7 @@ function Detail({ id, test, onEdit }: { id: string; test: TestDetail; onEdit: ()
   return <Page crumbs={[{ title: 'Tests', to: inProject(project, 'tests') }, { title: id }]} title={content.title} about={content.objective} actions={canEdit && <>
     <button className="button" onClick={() => setTrying(true)}><FlaskConical />Try on a bench</button>
     {web && <button className="button main" onClick={onEdit}><Pencil />Edit</button>}
+    {layer && !test.replaced_by && <button className="button main" onClick={() => setAdjusting(true)}><SlidersHorizontal />Change for this project</button>}
     <Menu trigger={<button className="button">More<ChevronDown /></button>} items={[
       { name: 'Copy as a new test', icon: <Copy />, onSelect: () => void go(`${testPath(project, 'new')}?copy=${e(id)}`) },
       web && { name: 'Versions', icon: <History />, onSelect: () => setVersions(true) },
@@ -57,14 +63,17 @@ function Detail({ id, test, onEdit }: { id: string; test: TestDetail; onEdit: ()
     ]} />
   </>}>
     <Failure error={error} />
+    {test.replaced_by && <p className="note">Does not run in this project: <a href={testPath(project, test.replaced_by)}>{test.replaced_by}</a> runs in its place.</p>}
+    {test.own.skip && <p className="note warn"><b>Switched off for this project:</b> {test.own.skip}</p>}
+    {test.adjusted.map((text) => <p key={text} className="note"><b>{adjustedBy(text, nameOf).who}:</b> {adjustedBy(text, nameOf).reason}</p>)}
     <Panel><dl className="facts">
       <Fact name="ID"><code>{id}</code></Fact>
-      {component && <Fact name="Component">{projects.platform.components?.[component] ?? component}</Fact>}
-      <Fact name="Level">{content.level === 'smoke' ? 'Smoke' : 'Full'}</Fact>
-      <Fact name="From">{ORIGIN[test.origin]}{web && <span className="soft">, version {test.version}, {test.changed_by}, <Time at={test.changed_at} /></span>}</Fact>
-      {content.owner && <Fact name="Owner">{content.owner}</Fact>}
-      {content.for_each && <Fact name="One result for each row of"><a href={inProject(project, 'data')}>{content.for_each}</a></Fact>}
-      {content.references?.length ? <Fact name="References">{content.references.map((r) => <span key={r}><a href={`${inProject(project, 'coverage')}?q=${e(r)}`}>{r}</a> </span>)}</Fact> : null}
+      {component && <Fact name="Component">{components[component] ?? component}</Fact>}
+      <Fact name="Level">{(test.results[0]?.level ?? content.level) === 'smoke' ? 'Smoke' : 'Full'}</Fact>
+      <Fact name="From">{nameOf(test.layer)}{layer?.version && <span className="soft"> {layer.version}</span>}{web && <span className="soft">, version {test.version}, {test.changed_by}, <Time at={test.changed_at} /></span>}</Fact>
+      {(test.results[0]?.owner || test.team) && <Fact name="Owner">{test.results[0]?.owner || test.team}</Fact>}
+      {content.for_each && <Fact name="One result for each row of"><a href={`${inProject(project, 'data')}?tab=lists&list=${e(content.for_each)}`}>{content.for_each}</a></Fact>}
+      {test.references.length ? <Fact name="Requirements"><References of={test.references} links={test.links} /></Fact> : null}
       {content.tags?.length ? <Fact name="Tags"><span className="row">{content.tags.map((t) => <Tag key={t}>{t}</Tag>)}</span></Fact> : null}
     </dl></Panel>
     <Tabs value={tab} onChange={(next) => setQuery({ tab: next === 'specification' ? null : next })} items={[
@@ -76,12 +85,36 @@ function Detail({ id, test, onEdit }: { id: string; test: TestDetail; onEdit: ()
         : <Specification test={test} />}
     </Tabs>
     {trying && <TryDialog test={content} onClose={() => setTrying(false)} />}
+    {adjusting && <Adjust id={id} onClose={() => setAdjusting(false)} />}
     {versions && <Versions kind="test" project={project} name={id} onClose={() => setVersions(false)} onUse={() => { setVersions(false); onEdit() }} />}
   </Page>
 }
 
+/** The tool of the requirements keeps them. Here is only the way to it. */
+const References = ({ of, links }: { of: string[]; links: Record<string, string> }) => {
+  const { project } = useApp()
+  return <span className="row">{of.map((name) => links[name]
+    ? <a key={name} href={links[name]} target="_blank" rel="noreferrer">{name}<ExternalLink className="outside" aria-label="in a new tab" /></a>
+    : <a key={name} href={`${inProject(project, 'coverage')}?q=${e(name)}`}>{name}</a>)}</span>
+}
+
+/** Saves at once, because only this one test changes */
+function Adjust({ id, onClose }: { id: string; onClose: () => void }) {
+  const { project } = useApp()
+  const reload = useReload()
+  const { data, error } = useProjectData(project)
+  if (!data) return error ? <Dialog title={`Change ${id}`} onClose={onClose}><Failure error={error} /></Dialog> : null
+  return <AdjustDialog test={id} data={data} own={hexed(whole(data.content))} onClose={onClose} onSave={async (content) => {
+    await call('PUT', `/projects/${e(project)}/data`, { content, version: data.version })
+    await reload(...DATA_KEYS)
+    toast(`${id} is changed for this project`)
+    onClose()
+  }} />
+}
+
 function Specification({ test }: { test: TestDetail }) {
   const { project } = useApp()
+  const { nameOf } = useLayers()
   const { content } = test
   return <div className="stack">
     {content.precondition && <p className="note">Precondition: {content.precondition}</p>}
@@ -90,9 +123,14 @@ function Specification({ test }: { test: TestDetail }) {
       <tbody className="steps-done">{test.specification.map((row, index) => <SpecificationRow key={index} row={row} heading={row.part !== test.specification[index - 1]?.part} />)}</tbody>
     </table></div></Panel>
     <Panel title="In this project" about="What runs with the project data of today" flush><ResultRows rows={test.results} /></Panel>
-    {content.data && Object.keys(content.data).length > 0 && <Panel title="Project data that it uses" flush><table aria-label="Project data"><tbody>
-      {Object.entries(content.data).map(([name, about]) => <tr key={name}><td><a href={inProject(project, 'data')}><code>{name}</code></a></td><td className="wide">{about}</td></tr>)}
-    </tbody></table></Panel>}
+    {test.values.length > 0 && <Panel title="Project data that it uses" about="With the values that count for this test" flush><div className="scroll"><table aria-label="Project data">
+      <thead><tr><th>Name</th><th>What it is</th><th>Value</th><th>From</th></tr></thead>
+      <tbody>{test.values.map((value) => <tr key={value.name}>
+        <td className="tight"><a href={`${inProject(project, 'data')}?q=${e(value.name)}`}><code>{value.name}</code></a></td><td className="wide">{value.about}</td>
+        <td>{value.origin ? <code>{written(value.value, value.type)}{value.unit && ` ${value.unit}`}</code> : <Tag tone="warn">Missing</Tag>}</td>
+        <td className="tight">{value.origin && <Tag tone={isOwn(value.origin) ? 'busy' : 'none'}>{nameOf(value.origin)}</Tag>}</td>
+      </tr>)}</tbody>
+    </table></div></Panel>}
   </div>
 }
 

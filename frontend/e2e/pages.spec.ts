@@ -4,7 +4,8 @@ import { expect, PROJECT, ready, RUN, test } from './server'
 const PAGES: Record<string, string> = {
   overview: `${PROJECT}/overview`, runs: `${PROJECT}/runs`, run: RUN, evidence: `${RUN}?test=Smoke%2FCOM-001%5BBodyStatus%5D`, values: `${RUN}?tab=values`, times: `${RUN}?tab=time`,
   history: `${PROJECT}/history`, requirements: `${PROJECT}/coverage`, tests: `${PROJECT}/tests`, test: `${PROJECT}/tests/COM-001`,
-  past: `${PROJECT}/tests/COM-001?tab=history`, trends: `${PROJECT}/tests/COM-001?tab=values`, 'new test': `${PROJECT}/tests/new?copy=COM-001`, data: `${PROJECT}/data`, lists: `${PROJECT}/data?tab=lists`,
+  past: `${PROJECT}/tests/COM-001?tab=history`, trends: `${PROJECT}/tests/COM-001?tab=values`, 'new test': `${PROJECT}/tests/new?copy=COM-001`, data: `${PROJECT}/data`, lists: `${PROJECT}/data?tab=lists&list=identifiers`,
+  'rows from a bus': `${PROJECT}/data?tab=lists&list=messages_sent`, 'changed tests': `${PROJECT}/data?tab=decisions`, 'adjusted test': `${PROJECT}/tests/BASE-006`, 'missing values': `${PROJECT}/data?from=missing`,
   pipelines: `${PROJECT}/pipelines`, pipeline: `${PROJECT}/pipelines/1`, yaml: `${PROJECT}/data?tab=yaml`, builds: `${PROJECT}/builds`, benches: '/benches', settings: '/settings?tab=people',
 }
 

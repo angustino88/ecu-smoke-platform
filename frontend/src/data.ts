@@ -1,10 +1,17 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useContext } from 'react'
 import { e, get, type Activity, type Bench, type Build, type Names, type Pipeline, type Projects, type RunList, type RunTests, type StepInfo, type TestRow, type User } from './api'
+import { layerName } from './pages/layers'
 
 export const App = createContext<{ user: User; project: string; projects: Projects }>(null!)
 export const useApp = () => useContext(App)
 export const useCanEdit = () => useApp().user.role !== 'viewer'
+/** The layers of a project, from the platform tests up, and the names of the components in all of them */
+export function useLayers() {
+  const { project, projects } = useApp()
+  const { layers, components } = projects.projects.find((p) => p.name === project) ?? { layers: [], components: {} }
+  return { layers, components: components as Record<string, string>, nameOf: (origin: string) => layerName(origin, layers) }
+}
 
 export const usePipelines = (project: string) =>
   useQuery({ queryKey: ['pipelines', project], queryFn: () => get<Pipeline[]>(`/pipelines?project=${e(project)}`), refetchInterval: 10_000 })

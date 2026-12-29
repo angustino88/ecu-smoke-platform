@@ -138,8 +138,8 @@ def test_who_has_to_look(tester, do_run):
     review = {"tests": [listed[1]["id"]], "cause": "bench"}
     tester.call("POST", f"/runs/{run_id}/reviews", 204, **review)
     assert tester.get("/projects/demo/overview")["teams"] == [
-        {"name": "Team OEM A", "failures": 2, "open": 1},
-        {"name": "Base team", "failures": 1, "open": 1},
+        {"name": "Team OEM A", "failures": 2, "open": 1, "last_run": run_id},
+        {"name": "Base team", "failures": 1, "open": 1, "last_run": run_id},
     ]
 
 

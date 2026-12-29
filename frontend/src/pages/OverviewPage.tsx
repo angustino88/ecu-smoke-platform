@@ -7,10 +7,11 @@ import { Spark, VerdictBar } from '../charts/figures'
 import { ComponentHeat } from '../charts/heat'
 import { Cells } from '../charts/marks'
 import { BenchTimeline } from '../charts/timeline'
-import { useActivity, useApp, useBenches, useCanEdit } from '../data'
+import { useActivity, useApp, useBenches, useCanEdit, useLayers } from '../data'
 import { go, inProject, runPath, testPath, useQueryState } from '../router'
 import { Choice, type Column, duration, Empty, Failure, LABEL, Loading, Page, Panel, percent, StateIcon, Table, Time, TONE } from '../ui'
 import { CAUSE, passedShare, perDay } from './logic'
+import { NOBODY } from './RunTestsView'
 import { StartRun } from './StartRun'
 
 export function OverviewPage() {
@@ -37,7 +38,8 @@ export function OverviewPage() {
 }
 
 function Numbers({ data, days }: { data: Overview; days: string }) {
-  const { project, projects } = useApp()
+  const { project } = useApp()
+  const { components } = useLayers()
   const { pass_rate: rate, pass_rate_before: before } = data
   const points = rate !== null && before !== null ? (rate - before) * 100 : null
   const shares = data.runs.map((r) => ({ run: r, share: passedShare(r) })).filter((r): r is { run: Overview['runs'][number]; share: number } => r.share !== null)
@@ -54,10 +56,11 @@ function Numbers({ data, days }: { data: Overview; days: string }) {
     </div>
     <EachRun runs={data.runs.slice(-60)} shares={shares.slice(-60)} />
     {data.components.length > 0 && <Panel title="Where tests fail" about="Number of failed tests in each component and run. A red column is a bad build, a red row is a weak component" flush actions={<HeatLegend />}>
-      <ComponentHeat rows={data.components} runs={data.runs.slice(-30)} names={projects.platform.components ?? {}} /></Panel>}
+      <ComponentHeat rows={data.components} runs={data.runs.slice(-30)} names={components} /></Panel>}
     <div className="halves">
       <Panel title="Tests that fail most" about="A test with many failures hides new problems" flush><Statistics rows={data.failing} label="Tests that fail most" column={{ key: 'failures', title: 'Failures', kind: 'number', cell: (t) => <Share part={t.failures / t.runs} tone="bad" text={`${t.failures} of ${t.runs}`} /> }} nothing="No test has failed." /></Panel>
       <Panel title="Unstable tests" about="The result has changed although the build was the same" flush><Statistics rows={data.unstable} label="Unstable tests" column={{ key: 'changes', title: 'Changes', kind: 'number', cell: (t) => <span className="num">{t.changes} in {t.runs} runs</span> }} nothing="Every test gives the same result with the same build." /></Panel>
+      <Teams rows={data.teams} />
       <Causes data={data} />
       <Slowest rows={data.slow} />
     </div>
@@ -115,6 +118,17 @@ function Statistics({ rows, column, label, nothing }: { rows: TestStatistics[]; 
     column,
     { key: 'last', title: 'Last', kind: 'tight', cell: (t) => <a href={`${runPath(t.last_run)}?q=${e(t.key)}`} aria-label={`Run ${t.last_run}`}><StateIcon state={t.verdict} /></a> },
   ]} />
+}
+
+/** A shared test that fails is a question for the team that keeps it, and not only for the project */
+function Teams({ rows }: { rows: Overview['teams'] }) {
+  const most = Math.max(1, ...rows.map((t) => t.failures))
+  return <Panel title="Who has to look" about="Failures of the tests that each team keeps" flush>
+    {rows.length ? <table className="bars" aria-label="Who has to look"><tbody>{rows.map((team) => <tr key={team.name}>
+      <td>{team.name || 'Nobody is named'}</td><td className="wide" aria-hidden><span className="share" style={{ justifyContent: 'start' }}><i className="bad" style={{ width: `${(team.failures / most) * 100}%` }} /></span></td><td className="number">{team.failures}</td>
+      <td className="number"><a href={`${runPath(team.last_run)}?only=failed&team=${e(team.name || NOBODY)}`}>{team.open ? `${team.open} to review` : 'All reviewed'}</a></td>
+    </tr>)}</tbody></table> : <p className="soft" style={{ padding: 16 }}>There was no failure in this time.</p>}
+  </Panel>
 }
 
 function Causes({ data }: { data: Overview }) {

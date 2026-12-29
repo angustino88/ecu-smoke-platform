@@ -45,8 +45,10 @@ def all_steps(_: Viewer) -> list[dict]:
 @router.get("/projects")
 def projects(_: Viewer, s: Db) -> dict:
     snapshot = assets.current(s)
+    # An older server has loaded this commit, and the next sync adds what it did not know.
+    empty: dict[str, Any] = {"layers": [], "components": {}}
     return {
-        "projects": [{"name": n, **p} for n, p in snapshot.content["projects"].items()],
+        "projects": [{"name": n, **empty, **p} for n, p in snapshot.content["projects"].items()],
         "platform": snapshot.content["platform"],
         "problems": snapshot.content["problems"],
         "commit": snapshot.id,

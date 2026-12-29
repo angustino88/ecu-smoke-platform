@@ -10,6 +10,7 @@ from ecu_smoke.engine.plan import Planner
 from ecu_smoke.errors import SpecError
 from ecu_smoke.report.spec import document, specification
 from ecu_smoke.simulation.world import DEMO
+from ecu_smoke.spec import explain
 from ecu_smoke.spec.files import load_project, load_tests
 from ecu_smoke.spec.links import link
 from ecu_smoke.spec.usage import hints, uses
@@ -315,6 +316,47 @@ def test_a_reference_becomes_a_link():
     assert link("CB-4711", links) == "https://alm.example.com/cb/issue/4711"
     assert link("SRS_a b_x", links) == "https://docs/a%20b.html"
     assert link("CB-", links) == link("AUTOSAR COM: ComTimeout", links) == ""
+
+
+def test_a_page_can_show_what_is_only_from_this_project(layers):
+    rows = [
+        {"name": "LowVoltage", "debounce": "50ms"},
+        {"name": "LampOpen", "dtc": 0x9A0101},
+    ]
+    layers.data["lists"] = {"faults": rows}
+    planner = layers.load()
+    [faults] = explain.lists(planner.tests, planner.project)
+    assert [row["name"] for row in faults["rows"]] == ["LowVoltage", "LampOpen"]
+    assert faults["below"] == [{"name": "LowVoltage", "dtc": 0x9A0001}]
+    assert faults["origins"] == {"LowVoltage": ["oem-a", "project"], "LampOpen": ["project"]}
+    tolerance = next(
+        v for v in explain.values(planner.tests, planner.project) if v["name"] == "tolerance"
+    )
+    assert (tolerance["value"], tolerance["default"]) == ("300ms", "200ms")
+    assert tolerance["only"] == [{"test": "BASE-001", "value": "50ms", "from": "oem-a"}]
+
+
+def test_the_reason_of_each_team_stays_visible(layers):
+    why = "This ECU starts slowly"
+    planned = layers.plan({"adjust": {"BASE-001": {"reason": why, "values": {"tolerance": "1s"}}}})
+    assert waits(planned["BASE-001"]) == [1.0]
+    assert planned["BASE-001"].test.timeout == 300, "what the customer has decided still counts"
+    customer = "Chapter 4 of the specification of OEM A"
+    assert planned["BASE-001"].adjusted == [f"oem-a: {customer}", f"web: {why}"]
+    planner = layers.load({"adjust": {"BASE-001": {"reason": why, "level": "full"}}})
+    found = explain.changes(planner.tests, planner.project)
+    assert [(c["by"], c["reason"]) for c in found if c["what"] == "BASE-001"] == [
+        ("oem-a", f"{customer} (values tolerance=50ms, timeout 5min)"),
+        ("web", f"{why} (level full)"),
+    ]
+
+
+def test_the_first_change_of_all_from_the_web_has_that_origin(layers):
+    del layers.data["layers"]  # nobody below has adjusted a test
+    given = {"adjust": {"BASE-002": {"reason": "This ECU sleeps late", "level": "smoke"}}}
+    assert layers.plan(given)["BASE-002"].adjusted == ["web: This ECU sleeps late"]
+    planner = layers.load(given)
+    assert [c["by"] for c in explain.changes(planner.tests, planner.project)] == ["web"]
 
 
 def test_the_command_line_explains_a_project(layers, capsys):

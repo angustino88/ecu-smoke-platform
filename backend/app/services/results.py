@@ -314,7 +314,12 @@ def overview(s: Session, project: str, days: int) -> dict[str, Any]:
         RunTest.run_id.in_(builds), RunTest.verdict.in_(BAD), RunTest.cause.is_(None)
     )
     teams = (
-        select(RunTest.owner, func.count(), func.count().filter(RunTest.cause.is_(None)))
+        select(
+            RunTest.owner,
+            func.count(),
+            func.count().filter(RunTest.cause.is_(None)),
+            func.max(RunTest.run_id),
+        )
         .where(RunTest.run_id.in_(builds), RunTest.verdict.in_(BAD))
         .group_by(RunTest.owner)
         .order_by(func.count().desc(), RunTest.owner)
@@ -348,8 +353,8 @@ def overview(s: Session, project: str, days: int) -> dict[str, Any]:
         "open": s.scalar(open_ones),
         "causes": {cause or "open": number for cause, number in s.execute(causes)},
         "teams": [
-            {"name": owner, "failures": bad, "open": unclear}
-            for owner, bad, unclear in s.execute(teams)
+            {"name": owner, "failures": bad, "open": unclear, "last_run": last}
+            for owner, bad, unclear, last in s.execute(teams)
         ],
         "failing": most("failures"),
         "unstable": most("changes"),

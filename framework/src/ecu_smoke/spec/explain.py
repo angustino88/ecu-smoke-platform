@@ -2,32 +2,24 @@
 
 from typing import Any
 
-from ecu_smoke.spec.adjust import Adjusted, adjusted
+from ecu_smoke.spec.adjust import Adjusted, adjusted, said_by
 from ecu_smoke.spec.files import TestSet
+from ecu_smoke.spec.layers import merge, without_left_out
 from ecu_smoke.spec.models import Parameter, Project, TestCase
 from ecu_smoke.spec.usage import uses
-
-
-def _said(project: Project, part: str, name: str) -> list[dict[str, Any]]:
-    """What each layer has given, from the lowest one up. The last one counts."""
-    found = []
-    given = [(layer.key, layer.defaults) for layer in project.stack]
-    for who, data in [*given, (project.origin_of(f"{part}.{name}"), project.own)]:
-        content = data.get(part)
-        if isinstance(content, dict) and name in content:
-            own = data is project.own
-            found.append(
-                {"from": "project" if own and who != "web" else who, "value": content[name]}
-            )
-    return found
 
 
 def values(tests: TestSet, project: Project) -> list[dict[str, Any]]:
     """Every value that a test uses or the project gives, with its type and its history"""
     users: dict[str, list[str]] = {}
+    only: dict[str, list[dict[str, Any]]] = {}
     for test in tests.tests.values():
+        changed = adjusted(test, project)
         for name in uses(tests, test, before=False).values:
             users.setdefault(name, []).append(test.id)
+            if name in changed.values:
+                other = {"value": changed.values[name], "from": changed.givers[name]}
+                only.setdefault(name, []).append({"test": test.id, **other})
     result = []
     for name in dict.fromkeys([*tests.parameters, *users, *project.values]):
         parameter = tests.parameters.get(name) or Parameter.model_validate({})
@@ -39,8 +31,9 @@ def values(tests: TestSet, project: Project) -> list[dict[str, Any]]:
                 "fields": fields(parameter.fields),
                 "value": parameter.default if given is None else given,
                 "origin": _origin(project, "values", name, given, parameter.default),
-                "said": _said(project, "values", name),
+                "said": [{"from": w, "value": v} for w, v in said_by(project, "values", name)],
                 "tests": users.get(name, []),
+                "only": only.get(name, []),  # tests with another value
             }
         )
     return result
@@ -85,6 +78,10 @@ def fields(given: dict[str, Parameter]) -> list[dict[str, Any]]:
 
 def lists(tests: TestSet, project: Project) -> list[dict[str, Any]]:
     """Every list, with its fields and the layer of each row"""
+    given: dict[str, Any] = {}
+    for layer in project.stack:
+        given = merge(given, layer.defaults, layer.key, {})
+    below = without_left_out(given).get("lists") or {}
     users: dict[str, list[str]] = {}
     for test in tests.tests.values():
         if test.for_each:
@@ -96,14 +93,18 @@ def lists(tests: TestSet, project: Project) -> list[dict[str, Any]]:
         origins = {}
         for row in rows if isinstance(rows, list) else []:
             place = f"lists.{name}.{row.get('name')}"
-            who = {v for k, v in project.origin.items() if k == place or k.startswith(f"{place}.")}
-            origins[str(row.get("name"))] = sorted(who) or [whole]
+            changed = [v for k, v in project.origin.items() if k.startswith(f"{place}.")]
+            # The layer that has given the row comes first, and then those that changed a field.
+            origins[str(row.get("name"))] = list(
+                dict.fromkeys([project.origin.get(place, whole), *changed])
+            )
         result.append(
             {
                 "name": name,
                 "about": info.about if info else "",
                 "fields": fields(info.fields) if info else [],
                 "rows": rows if isinstance(rows, list) or rows is None else rows.model_dump(),
+                "below": below.get(name),  # what the project gets without its own rows
                 "origin": whole,
                 "origins": origins,
                 "tests": users.get(name, []),
@@ -134,18 +135,17 @@ def layers(tests: TestSet, project: Project) -> list[dict[str, Any]]:
 def changes(tests: TestSet, project: Project) -> list[dict[str, str]]:
     """What a layer above has decided about tests and blocks of a layer below"""
     found = []
-    for choice, reason in project.skip.items():
-        found.append(("skip", choice, reason, project.origin_of(f"skip.{choice}")))
-    for choice, given in project.adjust.items():
-        who = project.origin_of(f"adjust.{choice}.reason")
-        said = given.model_dump(exclude_unset=True, exclude={"reason"})
-        what = ", ".join(
-            f"{k} {', '.join(f'{a}={b}' for a, b in v.items())}" if isinstance(v, dict)
-            else f"more {k}" if isinstance(v, list)
-            else f"{k} {v:g} s" if k == "timeout" else f"{k} {v}"
-            for k, v in said.items()
-        )  # fmt: skip
-        found.append(("adjust", choice, f"{given.reason} ({what})" if what else given.reason, who))
+    for choice in project.skip:
+        found += [("skip", choice, why, who) for who, why in said_by(project, "skip", choice)]
+    for choice in project.adjust:
+        for who, given in said_by(project, "adjust", choice):
+            what = ", ".join(
+                f"{k} {', '.join(f'{a}={b}' for a, b in v.items())}" if isinstance(v, dict)
+                else f"more {k}" if isinstance(v, list) else f"{k} {v}"
+                for k, v in (given or {}).items() if k != "reason"
+            )  # fmt: skip
+            why = (given or {}).get("reason", "")
+            found.append(("adjust", choice, f"{why} ({what})" if what else why, who))
     for old, new in tests.replaced.items():
         found.append(("replace", old, f"{new} runs instead", tests.layer[new]))
     for name, block in tests.blocks.items():

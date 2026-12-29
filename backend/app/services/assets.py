@@ -99,8 +99,9 @@ def _content(root: Path) -> dict[str, Any]:
         try:
             project = load_project(path, folders=[root / PLATFORM])
             layers = [_layer(layer.key, layer.info) for layer in project.stack]
+            names = {k: v for layer in project.stack for k, v in layer.info.components.items()}
             title = project.title or project.project
-            projects[path.parent.name] = {"title": title, "layers": layers}
+            projects[path.parent.name] = {"title": title, "layers": layers, "components": names}
         except SmokeError as error:
             problems.append(str(error).replace(f"{root}/", ""))
     for path in sorted((root / "benches").glob("*.yaml")):
