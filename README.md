@@ -4,6 +4,9 @@ Tests ECU software on real benches: flashes a finished build, controls power, si
 talks UDS, reads and writes variables with TRACE32, and reports the result. People design tests and pipelines on a
 web page. Agents on the bench PCs run them.
 
+One set of tests serves many projects: a base team keeps the shared tests, a customer team adds what its customer wants,
+and a project team gives only what is special for its ECU. See [layers.md](docs/layers.md).
+
 | Folder | Content |
 |---|---|
 | `framework/` | Python package `ecu-smoke`: hardware access, steps, test engine, reports, simulation |
@@ -16,6 +19,7 @@ web page. Agents on the bench PCs run them.
 | Guide | For |
 |---|---|
 | [web.md](docs/web.md) | People who test |
+| [layers.md](docs/layers.md) | Base team, customer teams and project teams: how they share tests |
 | [writing-tests.md](docs/writing-tests.md), [steps.md](docs/steps.md), [e2e.md](docs/e2e.md) | People who write tests |
 | [server.md](docs/server.md), [bench-setup.md](docs/bench-setup.md) | People who run the server or a bench |
 | [architecture.md](docs/architecture.md), [extending.md](docs/extending.md) | Developers |
@@ -66,9 +70,11 @@ python setup_venv.py
 | `pipeline` | Runs a pipeline file |
 | `run` | Runs tests. Writes `report.html`, `result.json`, `junit.xml`, `measurements.csv`, `run.log` and one bus log (BLF) for each bus. `--repeat 20` finds unstable tests |
 | `validate` | Checks all files and names what is missing, without a bench |
+| `explain` | Shows where each value comes from, which tests use it, and what is changed and why. With the ID of a test: all its steps as they really run |
+| `new` | Writes the first files of a project or of a layer, with everything that the tests ask for |
 | `check` | Connects to each device and asks who it is |
 | `scan` | Lists the CAN channels, serial ports and SCPI devices of this PC, with their settings for a bench file |
-| `spec` | Writes the test specification from the test files |
+| `spec` | Writes the test specification from the test files, also for one project and as HTML |
 | `e2e` | Lists the E2E profiles, or checks the protection of a project with frames from a log |
 | `steps` | Lists all steps. `--markdown` writes `docs/steps.md` |
 | `schema` | JSON schema of the files, for the help in an editor |

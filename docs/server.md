@@ -80,8 +80,8 @@ Nothing starts again by itself after an error, because the ECU can be half flash
 
 | In Git (`ecu-smoke-assets`) | On the web page |
 |---|---|
-| Platform tests, bench files, CAN databases | Own tests of a project |
-| `writable`, `commands`, `flash`, buses, UDS addresses | Values, lists and switched-off tests of a project |
+| Layers with their tests and defaults, bench files, CAN databases, Python files | Own tests of a project |
+| `layers`, `writable`, `commands`, `flash`, buses, UDS addresses | Values, lists, changes to shared tests and switched-off tests of a project |
 | | Pipelines and their times |
 
 What can damage hardware or run programs stays in Git, where a second person reviews it. The page keeps every

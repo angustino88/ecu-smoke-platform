@@ -1,7 +1,7 @@
 # Architecture
 
 ```
-test files (YAML) ──> spec/     reads and checks files
+test files (YAML) ──> spec/     reads and checks files, puts the layers on top of each other
 project, bench    ──> engine/   plan: fills in project data, checks every step before the run
                       engine/   runner: runs steps, decides the verdict, always cleans up
                       steps/    one class for each step: fields, text for people, action
@@ -16,6 +16,13 @@ simulation/           an ECU, a power supply and a relay module without hardware
 This is the framework. It also works alone, with the command `ecu-smoke`. The server uses the same code to check
 tests and pipelines, and the agent uses it to run them, so all three always agree. See [server.md](server.md) for the
 way of a run from the page to the bench.
+
+## Layers
+
+The base team, customer teams and project teams each have their own folder. `spec/layers.py` merges their data, and
+`Project.origin` keeps who has given each value. `spec/adjust.py` decides what is different in one test.
+`spec/explain.py` answers where something comes from, for the command line, the report and the server, so all of them
+always say the same. See [layers.md](layers.md).
 
 ## Verdicts
 
@@ -50,6 +57,9 @@ looking does not change what is there.
 - **Voltage limits** are in the bench file. A voltage outside of them is refused before it is sent.
 - **Writing into the ECU** needs an entry in `writable` of the project.
 - **Commands on the PC** need a name in `commands` of the project. No shell is used.
+- **Python functions** must be in the folder of the project or of a layer. The server only reads their source to check
+  the arguments. It never runs them.
+- **Every change to a shared test has a reason**, and the report shows it with the team that has decided it.
 - **One owner for each device.** Only `CanChannel` opens a CAN interface. The other ECUs, UDS and the
   bus log share it.
 

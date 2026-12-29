@@ -1,7 +1,7 @@
 # Write tests
 
 A test is a list of steps in a YAML file. `ecu-smoke steps` lists all steps, and [steps.md](steps.md)
-has their fields.
+has their fields. How tests are shared between projects is in [layers.md](layers.md).
 
 ```yaml
 tests:
@@ -19,10 +19,11 @@ tests:
 | `id` | Capital letters and three digits at the end. It never changes |
 | `component` | For the report. Empty: the first part of the ID |
 | `level` | `smoke` runs in every test, `full` only in the full one |
-| `references` | Requirements that it checks. The page **Requirements** lists them with their results |
-| `owner` | Person or team that keeps the test up to date |
+| `references` | IDs of the requirements that it checks. They stay in codebeamer, DOORS or your documents. With `reference_links` in the project, the pages link to them |
+| `owner` | Person or team that keeps the test up to date. Empty: the team of its layer |
+| `replaces` | Test of a layer below that this one replaces |
 | `tags` | To choose tests: `ecu-smoke run … tag:lamp`, or `only: tag:lamp` in a pipeline |
-| `data` | Which project data the test needs, for the test specification |
+| `data` | More about the project data that it needs, for the test specification |
 | `for_each` | Name of a list of the project. The test runs once for each row |
 | `smoke_if` | Field of a row that also puts this row into the smoke test |
 | `setup`, `teardown` | Steps before and after. `teardown` runs also after an error |
@@ -43,6 +44,9 @@ tests:
 | `${row.confirm} - 1` | Works for `times` of `repeat` |
 
 A value that the project does not have makes the test "not set up". It never counts as passed.
+
+A test that others share says in `parameters` and `lists` what it needs, with type, unit and limits. See
+[layers.md](layers.md), **What tests need**. Then a wrong value is found before the run.
 
 Times always need a unit. The words `on`, `off`, `yes` and `no` mean true and false in YAML, so put them
 in quotes.
@@ -104,6 +108,34 @@ tests:
     steps:
       - use: {block: door.lock, value: 2}
 ```
+
+## When no step can do it
+
+`python.run` calls a function of the project or of a layer. Its first argument is the run, the others are yours:
+
+```python
+# python/sensors.py
+from ecu_smoke.errors import CheckFailed
+
+
+def agree(ctx, first: str, second: str, difference: float = 0.0):
+    read = ctx.bench.debugger.read
+    found = abs(read(first) - read(second))
+    ctx.measure(f"{first} - {second}", found, "", high=difference)
+    if found > difference:
+        raise CheckFailed(f"{first} and {second} differ by {found}")
+    return f"differ by {found}"
+```
+
+```yaml
+- python.run:
+    title: Compare both sensors of the pedal
+    function: "python/sensors.py:agree"
+    arguments: {first: Pedal_1, second: Pedal_2, difference: 0.5}
+```
+
+The arguments are checked before the run. The function runs only on the bench, never on the server, and its file has to
+be in Git. If several projects need it, make a step of it: [extending.md](extending.md).
 
 ## Write variables
 

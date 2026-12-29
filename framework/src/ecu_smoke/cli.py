@@ -288,10 +288,10 @@ def _new(args) -> int:
     folder: Path = args.folder
     if folder.exists():
         raise SmokeError(f"{folder} is already there")
+    tests = load_tests([*args.tests, *args.layer])
     if args.kind == "layer":
-        files = starter.layer(folder.name)
+        files = starter.layer(folder.name, tests)
     else:
-        tests = load_tests([*args.tests, *args.layer])
         text = starter.project(folder.name, folder.resolve(), tests, len(args.tests))
         files = {"project.yaml": text}
     folder.mkdir(parents=True)

@@ -11,6 +11,7 @@ from ecu_smoke.errors import SpecError
 from ecu_smoke.report.spec import document, specification
 from ecu_smoke.simulation.world import DEMO
 from ecu_smoke.spec import explain
+from ecu_smoke.spec.adjust import adjusted
 from ecu_smoke.spec.files import load_project, load_tests
 from ecu_smoke.spec.links import link
 from ecu_smoke.spec.usage import hints, uses
@@ -351,6 +352,40 @@ def test_the_reason_of_each_team_stays_visible(layers):
     ]
 
 
+@pytest.mark.parametrize("backwards", [False, True])
+def test_the_more_exact_change_counts_in_any_order(layers, backwards):
+    given = {
+        "FM-*": {"reason": "All faults", "values": {"tolerance": "1s"}, "timeout": "1min"},
+        "FM-001": {"reason": "This test", "values": {"tolerance": "2s"}, "level": "smoke"},
+        "FM-001[Low*]": {"reason": "Some rows", "values": {"tolerance": "3s"}},
+        "FM-001[LowVoltage]": {"reason": "This row", "values": {"tolerance": "4s"}},
+    }
+    skip = {"BASE-*": "No bench", "BASE-001": "No power supply"}
+    if backwards:
+        given, skip = (dict(reversed(entries.items())) for entries in (given, skip))
+    project = layers.load({"adjust": given, "skip": skip}).project
+    test = load_tests(project).tests["FM-001"]
+    found = adjusted(test, project, row="LowVoltage")
+    assert (found.values, found.test.level, found.test.timeout) == (
+        {"tolerance": "4s"},
+        "smoke",
+        60,
+    )
+    assert [r.partition(": ")[2] for r in found.reasons] == [
+        "All faults", "This test", "Some rows", "This row",
+    ]  # fmt: skip
+    assert adjusted(test, project, row="Other").values == {"tolerance": "2s"}
+    assert layers.plan({"skip": skip})["BASE-001"].reason == "No power supply"
+
+
+def test_the_layer_above_counts_more_than_the_more_exact_change(layers):
+    given = {"BASE-*": {"reason": "A slow bench", "values": {"tolerance": "1s"}}}
+    planned = layers.plan({"adjust": given})["BASE-001"]
+    assert waits(planned) == [1.0]
+    assert planned.test.timeout == 300, "only the customer has said something about it"
+    assert [reason.partition(":")[0] for reason in planned.adjusted] == ["oem-a", "web"]
+
+
 def test_the_first_change_of_all_from_the_web_has_that_origin(layers):
     del layers.data["layers"]  # nobody below has adjusted a test
     given = {"adjust": {"BASE-002": {"reason": "This ECU sleeps late", "level": "smoke"}}}
@@ -379,6 +414,7 @@ def test_new_projects_and_layers_are_valid_from_the_start(layers, capsys):
     place = ["-t", str(layers.folder / "platform")]
     customer = layers.folder / "customers"
     assert main(["new", "layer", str(customer / "oem-b"), *place]) == 0
+    assert "needs: {platform: '>=1.4.0,<2'}" in (customer / "oem-b/set.yaml").read_text("utf-8")
     folder = layers.folder / "projects/new"
     given = ["--layer", str(customer / "oem-a"), "--layer", str(customer / "oem-b")]
     assert main(["new", "project", str(folder), *place, *given]) == 0

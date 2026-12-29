@@ -1,7 +1,9 @@
 """What a customer team or a project team has decided about a test that it did not write."""
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
+from itertools import chain
 from typing import Any
 
 from ecu_smoke.spec.models import Project, TestCase
@@ -43,28 +45,53 @@ def said_by(project: Project, part: str, name: str) -> list[tuple[str, Any]]:
     return found
 
 
+def _exactness(choice: str) -> tuple:
+    """Higher if it names the test more exactly. The text itself is last, so that two entries never
+    depend on their order in a file, which the web page does not keep."""
+    name, _, row = choice.partition("[")
+    return "*" not in name, bool(row), "*" not in row, len(choice.replace("*", "")), choice
+
+
 def adjusted(test: TestCase, project: Project, team: str = "", row: str = "") -> Adjusted:
-    """`team`: who keeps the layer of the test, for a test without an own owner"""
+    """If several entries say something else, the layer above counts, and in one layer the entry
+    that names the test more exactly. `team`: who keeps the layer, for a test without an owner."""
     result = Adjusted(test)
     changed: dict[str, Any] = {"owner": test.owner or team}
-    for choice, given in project.adjust.items():
-        if not chosen(choice, test.id, row):
-            continue
-        for name in ("level", "timeout", "owner"):
-            if (value := getattr(given, name)) is not None:
+    layers = {layer.key: number for number, layer in enumerate(project.stack)}
+    entries = {c: given for c, given in project.adjust.items() if chosen(c, test.id, row)}
+
+    def ordered(part: str, choices: Iterable[str], name: str = "") -> list[str]:
+        """The last one counts"""
+
+        def place(choice: str) -> tuple:
+            who = project.origin_of(".".join(filter(None, [part, choice, name])))
+            return layers.get(who, len(layers)), _exactness(choice)
+
+        return sorted(choices, key=place)
+
+    for name in ("level", "timeout", "owner"):
+        for choice in ordered("adjust", entries, name):
+            if (value := getattr(entries[choice], name)) is not None:
                 changed[name] = value
-        for name in ("setup", "teardown"):
-            changed[name] = changed.get(name, getattr(test, name)) + getattr(given, name)
-        result.values |= given.values
-        place = f"adjust.{choice}"
-        result.givers |= {
-            name: project.origin_of(f"{place}.values.{name}") for name in given.values
-        }
-        for who, said in said_by(project, "adjust", choice):
-            if isinstance(said, dict) and said.get("reason"):
-                result.reasons.append(f"{who}: {said['reason']}")
-    more = [r for c, found in project.references.items() if chosen(c, test.id, row) for r in found]
-    changed["references"] = list(dict.fromkeys([*test.references, *more]))
+    for name in ("setup", "teardown"):
+        more = [getattr(entries[c], name) for c in ordered("adjust", entries, name)]
+        changed[name] = [*getattr(test, name), *chain.from_iterable(more)]
+    for name in dict.fromkeys(name for given in entries.values() for name in given.values):
+        place = f"values.{name}"
+        givers = [c for c in entries if name in entries[c].values]
+        choice = ordered("adjust", givers, place)[-1]
+        result.values[name] = entries[choice].values[name]
+        result.givers[name] = project.origin_of(f"adjust.{choice}.{place}")
+    reasons = [
+        (layers.get(who, len(layers)), _exactness(choice), f"{who}: {said['reason']}")
+        for choice in entries
+        for who, said in said_by(project, "adjust", choice)
+        if isinstance(said, dict) and said.get("reason")
+    ]
+    result.reasons = [text for *_, text in sorted(reasons)]
+    more_ids = [r for c, ids in project.references.items() if chosen(c, test.id, row) for r in ids]
+    changed["references"] = list(dict.fromkeys([*test.references, *more_ids]))
     result.test = test.model_copy(update=changed)
-    result.skip = next((why for c, why in project.skip.items() if chosen(c, test.id, row)), "")
+    if off := ordered("skip", [c for c in project.skip if chosen(c, test.id, row)]):
+        result.skip = project.skip[off[-1]]
     return result

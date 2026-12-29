@@ -62,6 +62,13 @@ def _above(folder: Path, layer: Path) -> str:
     return Path(os.path.relpath(layer, folder)).as_posix()
 
 
+def _versions(tests: TestSet) -> dict[str, str]:
+    """From the version of today up to the next one that can break something"""
+    return {
+        x.key: f">={x.info.version},<{int(x.info.version.split('.')[0]) + 1}" for x in tests.layers
+    }
+
+
 def project(name: str, folder: Path, tests: TestSet, first: int) -> str:
     """`first`: how many of the layers the command line or the server adds by itself"""
     given: dict[str, Any] = {}
@@ -76,11 +83,8 @@ def project(name: str, folder: Path, tests: TestSet, first: int) -> str:
     ]
     if named := [_above(folder, layer.folder) for layer in tests.layers[first:]]:
         lines.append(f"layers: {_inline(named)}")
-    needs = {
-        x.key: f">={x.info.version},<{int(x.info.version.split('.')[0]) + 1}" for x in tests.layers
-    }
     lines += [
-        f"needs: {_inline(needs)}",
+        f"needs: {_inline(_versions(tests))}",
         "build: {sw_version: 0.0.0}",
         "",
         *_connection(given, origin),
@@ -158,14 +162,15 @@ references: {}
 #   CB-*: https://alm.example.com/cb/issue/*""".split("\n")
 
 
-def layer(name: str) -> dict[str, str]:
-    """File and content"""
+def layer(name: str, tests: TestSet) -> dict[str, str]:
+    """File and content. `tests`: of the layers below"""
     return {
         "set.yaml": f"""\
 # A layer between the platform tests and the projects, see docs/layers.md
 name: {_inline(name)}
 version: 0.1.0                     # raise it with every change that a project can see
 team: ""                           # who looks first when one of its tests fails
+needs: {_inline(_versions(tests))}
 components: {{}}
 """,
         "defaults.yaml": """\
