@@ -1,26 +1,88 @@
-import { Ban, CalendarClock, ChevronDown, CircuitBoard, HeartPulse, Unlock, Wrench } from 'lucide-react'
+import {
+  Activity, Ban, Bug, Cable, CalendarClock, ChevronDown, CircleCheck, CircuitBoard, Cpu, HeartPulse, Monitor, Server, ToggleRight, Unlock, Unplug, Wrench, Zap, type LucideIcon,
+} from 'lucide-react'
 import { useState } from 'react'
-import { call, e, type Bench, type Run, type State } from '../api'
-import { useApp, useBenches, useCanEdit, useReload } from '../data'
-import { go, runPath } from '../router'
-import { Badge, Dialog, Empty, Failure, Field, Loading, Menu, Note, Page, Panel, SearchBox, Time, toast, useAction } from '../ui'
+import { call, e, type Activity as Work, type Bench, type Past, type Run, type State } from '../api'
+import { Cells } from '../charts/marks'
+import { BenchTimeline } from '../charts/timeline'
+import { useActivity, useApp, useBenches, useCanEdit, useReload } from '../data'
+import { go, runPath, useQueryState } from '../router'
+import { Badge, Choice, Dialog, duration, Empty, Failure, Field, Loading, Menu, Note, Page, Panel, SearchBox, StateIcon, Time, toast, useAction, useNow } from '../ui'
+import { whyWaiting } from './live'
+import { progress, wires, type Wire } from './logic'
 
 export const benchState = (b: Bench): [State, string] =>
   !b.registered ? ['not run', 'No agent'] : !b.online ? ['error', 'Offline'] : b.blocked ? ['error', 'Blocked'] : b.run ? ['running', 'Working'] : ['ready', 'Free']
 
+type Group = 'free' | 'busy' | 'blocked' | 'away'
+const groupOf = (b: Bench): Group => (!b.registered || !b.online ? 'away' : b.blocked ? 'blocked' : b.run ? 'busy' : 'free')
+const GROUPS: { key: Group; name: string; about: string; tone: string; icon: LucideIcon }[] = [
+  { key: 'free', name: 'Free', about: 'Ready for the next run', tone: 'good', icon: CircleCheck },
+  { key: 'busy', name: 'Working', about: 'A run goes on', tone: 'busy', icon: Activity },
+  { key: 'blocked', name: 'Blocked', about: 'No run starts there', tone: 'warn', icon: Ban },
+  { key: 'away', name: 'Offline', about: 'No contact, or no agent yet', tone: 'none', icon: Unplug },
+]
+
 export function BenchesPage() {
   const { data, error } = useBenches()
+  const [query, setQuery] = useQueryState()
   const [search, setSearch] = useState('')
-  const shown = data?.filter((b) => `${b.name} ${b.title} ${b.capabilities.join(' ')}`.toLowerCase().includes(search.toLowerCase()))
+  const show = query.get('show') ?? '', hours = query.get('hours') ?? '24'
+  const activity = useActivity(hours)
+  const shown = data?.filter((b) => (!show || groupOf(b) === show) && `${b.name} ${b.title} ${b.capabilities.join(' ')}`.toLowerCase().includes(search.toLowerCase()))
   return <Page title="Benches" about="Computers with an ECU, its supply and its tools. Each runs one job at a time">
-    <Failure error={error} />
-    {(data?.length ?? 0) > 6 && <div className="filters"><SearchBox value={search} onChange={setSearch} placeholder="Search name or what it can do" wait={0} /></div>}
-    {!data ? !error && <Loading /> : !data.length && <Panel><Empty icon={<CircuitBoard />} title="No bench yet">Benches are files in the folder benches of the assets repository.</Empty></Panel>}
-    <div className="benches">{shown?.map((bench) => <BenchCard key={bench.name} bench={bench} />)}</div>
+    <Failure error={error ?? activity.error} />
+    {!data ? !error && <Loading /> : !data.length ? <Panel><Empty icon={<CircuitBoard />} title="No bench yet">Benches are files in the folder benches of the assets repository.</Empty></Panel> : <>
+      <div className="tiles" role="group" aria-label="State of the benches">{GROUPS.map(({ key, name, about, tone, icon: Shape }) => {
+        const count = data.filter((b) => groupOf(b) === key).length
+        return <button key={key} className={`tile status ${count ? tone : 'none'}`} aria-pressed={show === key} onClick={() => setQuery({ show: show === key ? null : key })}>
+          <span className="disc" aria-hidden><Shape /></span><span>{name}</span><strong>{count}</strong><small>{about}</small>
+        </button>
+      })}</div>
+      <Panel title="What the benches have done" about="Runs of all projects. The number at the right is the time with work" actions={
+        <Choice label="Period" value={hours} onChange={(value) => setQuery({ hours: value === '24' ? null : value })} options={[{ key: '24', title: '24 hours' }, { key: '72', title: '3 days' }, { key: '168', title: '7 days' }]} />}>
+        {!activity.data ? !activity.error && <Loading rows={3} /> : <div className="stack">
+          <BenchTimeline activity={activity.data} names={shown!.map((b) => b.name)} />
+          <p className="legend"><span><i className="good" />Passed</span><span><i className="bad" />Failed</span><span><i className="warn" />Error</span><span><i className="busy" />Running</span><span><i className="none" />Canceled</span></p>
+          <Waiting activity={activity.data} benches={data} />
+        </div>}
+      </Panel>
+      {data.length > 6 && <div className="filters"><SearchBox value={search} onChange={setSearch} placeholder="Search name or what it can do" wait={0} /></div>}
+      {!shown!.length && <Panel><Empty title="No bench fits" action={<button className="button" onClick={() => { setQuery({ show: null }); setSearch('') }}>Show all benches</button>} /></Panel>}
+      <div className="benches">{shown!.map((bench) => <BenchCard key={bench.name} bench={bench} past={activity.data?.benches[bench.name]} />)}</div>
+    </>}
   </Page>
 }
 
-function BenchCard({ bench }: { bench: Bench }) {
+/** The runs that wait, and why */
+function Waiting({ activity, benches }: { activity: Work; benches: Bench[] }) {
+  if (!activity.waiting.length) return null
+  return <div className="waiting"><h3>{activity.waiting.length} {activity.waiting.length === 1 ? 'run waits' : 'runs wait'}</h3><ul>{activity.waiting.map((r) => <li key={r.id}>
+    <StateIcon state="queued" quiet /><span><a href={runPath(r.id)}>Run {r.id}, {r.title}</a> <span className="soft">for {r.bench_wanted ?? 'any bench'}, since <Time at={r.created_at} /></span><small>{whyWaiting({ ...r, kind: 'pipeline' }, benches)}</small></span>
+  </li>)}</ul></div>
+}
+
+const WIRE: Record<Wire, LucideIcon> = { power: Zap, bus: Cable, debugger: Bug, line: ToggleRight, remote: Server }
+
+/** The bench as a picture: the PC, everything between, and the ECU */
+function Wiring({ bench }: { bench: Bench }) {
+  const state = !bench.registered || !bench.online ? 'away' : bench.run ? 'working' : 'on'
+  return <div className={`wiring ${state}`}>
+    <div className="end"><Monitor aria-hidden /><b>PC</b><small>{bench.registered ? (bench.online ? 'Online' : 'Offline') : 'No agent'}</small></div>
+    <ul aria-label="Connections to the ECU">{wires(bench.capabilities).map(({ kind, name, items }) => { const Shape = WIRE[kind]; return <li key={kind} className={kind}><span title={items.join(', ')}><Shape aria-hidden /><b>{name}</b>{items.length > 0 && <small>{items.join(', ')}</small>}</span></li> })}</ul>
+    <div className="end"><Cpu aria-hidden /><b>ECU</b><small>{bench.simulated ? 'Simulated' : 'Real'}</small></div>
+  </div>
+}
+
+export function RunProgress({ started, usual }: { started: string; usual: number | null | undefined }) {
+  const now = useNow()
+  const seconds = Math.max(0, (now - Date.parse(started)) / 1000)
+  if (!usual) return <p className="soft">Works for {duration(seconds)}</p>
+  const { share, text } = progress(started, usual, now)
+  return <div className="going"><progress max={1} value={share} aria-label="Time of the run" /><p><span className="num">{duration(seconds)}</span><span>{text}</span></p></div>
+}
+
+function BenchCard({ bench, past }: { bench: Bench; past?: Past[] }) {
   const { user } = useApp()
   const canEdit = useCanEdit()
   const reload = useReload()
@@ -31,11 +93,12 @@ function BenchCard({ bench }: { bench: Bench }) {
   const mine = bench.booked_by === user.name || user.role === 'admin'
   return <Panel className="bench" flush title={bench.name} about={bench.title} actions={<Badge state={state}>{text}</Badge>}>
     <div className="inside" style={{ padding: 16 }}>
-      {bench.run && <p>Works on <a href={runPath(bench.run.id)}>run {bench.run.id}, {bench.run.title}</a></p>}
+      <Wiring bench={bench} />
+      {bench.run && <div><p>Works on <a href={runPath(bench.run.id)}>run {bench.run.id}, {bench.run.title}</a></p><RunProgress started={bench.run.started_at} usual={bench.run.usual} /></div>}
       {bench.blocked && <Note tone="warn">{bench.blocked} No run starts here until somebody frees the bench.</Note>}
       {bench.booked_by && <Note>Booked by {bench.booked_by} until <Time at={bench.booked_until} />. Runs of other people wait.</Note>}
       {Object.keys(bench.devices).length > 0 ? <dl className="devices">{Object.entries(bench.devices).map(([name, answer]) => <div key={name}><dt>{name}</dt><dd>{answer}</dd></div>)}</dl> : <p className="soft">{bench.registered ? 'The devices were not checked yet.' : 'No agent works on this bench yet. An administrator sets it up.'}</p>}
-      <p className="chips">{bench.simulated && <code>simulated, no hardware</code>}{bench.capabilities.map((c) => <code key={c}>{c.replace(':', ' ')}</code>)}</p>
+      {past && past.length > 0 && <div className="row spread"><span className="soft">Last runs</span><Cells label={`Last runs of ${bench.name}`} onOpen={(key) => void go(runPath(Number(key)))} cells={past.slice(-24).map((r) => ({ key: String(r.id), state: r.state === 'finished' ? r.verdict ?? 'error' : r.state, title: `Run ${r.id}, ${r.title}`, about: <Time at={r.started_at} /> }))} /></div>}
       {bench.registered && <small>{[bench.info.system, bench.info.agent && `agent ${bench.info.agent}`].filter(Boolean).join(', ')}{bench.checked_at && <>, checked <Time at={bench.checked_at} /></>}{!bench.online && bench.last_seen && <>, last contact <Time at={bench.last_seen} /></>}</small>}
       <Failure error={error} />
     </div>

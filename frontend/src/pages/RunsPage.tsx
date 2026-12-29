@@ -48,6 +48,7 @@ export function RunsPage() {
 
 export function RunTable({ runs }: { runs: RunList['items'] }) {
   const now = useNow(runs.some((r) => r.state === 'running'))
+  const longest = Math.max(1, ...runs.map((r) => secondsOf(r, now) ?? 0))
   return <Table label="Runs" rows={runs} rowKey={(r) => r.id} href={(r) => runPath(r.id)} page={SIZE} columns={[
     { key: 'state', title: 'Result', kind: 'tight', cell: (r) => <Badge state={stateOf(r)} /> },
     { key: 'run', title: 'Run', kind: 'wide', cell: (r) => <><a href={runPath(r.id)} className="name">{r.title}</a> <span className="soft num">#{r.id}</span>{r.reason && <small className="clip" title={r.reason}>{r.reason}</small>}</> },
@@ -56,6 +57,6 @@ export function RunTable({ runs }: { runs: RunList['items'] }) {
     { key: 'review', title: 'To review', kind: 'number', cell: (r) => r.unreviewed > 0 && <Tag tone="bad">{r.unreviewed}</Tag> },
     { key: 'bench', title: 'Bench', kind: 'tight', cell: (r) => r.bench ?? <span className="soft">{r.bench_wanted ?? 'any'}</span> },
     { key: 'by', title: 'Started', kind: 'tight', cell: (r) => <><Time at={r.created_at} /><small>{TRIGGER[r.trigger] || r.created_by}</small></> },
-    { key: 'time', title: 'Time', kind: 'number', cell: (r) => { const seconds = secondsOf(r, now); return seconds !== null && duration(seconds) } },
+    { key: 'time', title: 'Time', kind: 'number', cell: (r) => { const seconds = secondsOf(r, now); return seconds !== null && <span className="took">{duration(seconds)}<i className={r.state === 'running' ? 'busy' : ''} style={{ width: `${(seconds / longest) * 100}%` }} aria-hidden /></span> } },
   ]} />
 }

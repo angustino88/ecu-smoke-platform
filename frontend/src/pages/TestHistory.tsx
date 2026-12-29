@@ -2,8 +2,9 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { e, get, type PastResult, type Trend } from '../api'
 import { TrendChart } from '../charts'
-import { runPath } from '../router'
-import { Badge, Choice, duration, Empty, Failure, LABEL, Loading, percent, Table, Tag, Time, TONE } from '../ui'
+import { Cells } from '../charts/marks'
+import { go, runPath } from '../router'
+import { Badge, Choice, duration, Empty, Failure, Loading, percent, Table, Tag, Time } from '../ui'
 import { CAUSE } from './logic'
 
 /** The last results of one test, as a strip and as a list */
@@ -16,7 +17,7 @@ export function TestHistory({ project, test, row, here }: { project: string; tes
   const passed = ran.filter((r) => r.verdict === 'passed').length
   return <div className="stack">
     <div className="row">
-      <span className="strip">{mine.slice(0, 40).toReversed().map((r) => <a key={`${r.run}/${r.row}`} className={TONE[r.verdict]} href={runPath(r.run)} title={`Run ${r.run}, ${r.build || 'without a build'}: ${LABEL[r.verdict]}`} aria-label={`Run ${r.run}: ${LABEL[r.verdict]}`} />)}</span>
+      <Cells label="Last results" onOpen={(key) => void go(runPath(Number(key.split('/')[0])))} cells={mine.slice(0, 40).toReversed().map((r) => ({ key: `${r.run}/${r.row}`, state: r.verdict, title: `Run ${r.run}${r.row && `, ${r.row}`}`, about: <>{r.build || 'Without a build'}, <Time at={r.at} /></> }))} />
       {ran.length > 0 && <span className="soft">{passed} of {ran.length} passed ({percent(passed / ran.length)}), newest at the right</span>}
     </div>
     <Table label="Results in earlier runs" rows={mine} rowKey={(r) => `${r.run}/${r.row}`} href={(r) => runPath(r.run)} page={15} columns={[

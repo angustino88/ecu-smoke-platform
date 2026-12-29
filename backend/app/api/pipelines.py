@@ -23,8 +23,16 @@ def _schedule(schedule: Schedule) -> dict:
 @router.get("/pipelines")
 def pipelines(_: Viewer, s: Db, project: str | None = None) -> list[dict]:
     found = documents.all_of(s, "pipeline", project)
-    newest = select(func.max(Run.id)).where(Run.kind == "pipeline").group_by(Run.pipeline_id)
-    last = {r.pipeline_id: r for r in s.scalars(select(Run).where(Run.id.in_(newest)))}
+    place = func.row_number().over(partition_by=Run.pipeline_id, order_by=Run.id.desc())
+    ranked = (
+        select(Run.id, Run.pipeline_id, Run.state, Run.verdict, place.label("place"))
+        .where(Run.kind == "pipeline", Run.pipeline_id.in_([d.id for d in found]))
+        .subquery()
+    )
+    recent: dict[int, list[dict]] = {}  # oldest first
+    for r in s.execute(select(ranked).where(ranked.c.place <= 12).order_by(ranked.c.id)):
+        one = {"id": r.id, "state": r.state, "verdict": r.verdict}
+        recent.setdefault(r.pipeline_id, []).append(one)
     schedules: dict[int, list[dict]] = {}
     for schedule in s.scalars(select(Schedule).order_by(Schedule.id)):
         schedules.setdefault(schedule.pipeline_id, []).append(_schedule(schedule))
@@ -38,9 +46,8 @@ def pipelines(_: Viewer, s: Db, project: str | None = None) -> list[dict]:
             "changed_by": d.changed_by,
             "changed_at": d.changed_at,
             "schedules": schedules.get(d.id, []),
-            "last_run": {"id": r.id, "state": r.state, "verdict": r.verdict}
-            if (r := last.get(d.id))
-            else None,
+            "last_run": recent[d.id][-1] if d.id in recent else None,
+            "recent": recent.get(d.id, []),
         }
         for d in found
     ]

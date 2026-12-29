@@ -5,7 +5,7 @@ import { duration, LABEL, number, StateIcon, Time } from '../ui'
 import { nearest, range, steady, ticks } from './scale'
 
 /** A chart is drawn at its real width, so that the text keeps its size */
-function useWidth(): [React.RefObject<HTMLDivElement | null>, number] {
+export function useWidth(): [React.RefObject<HTMLDivElement | null>, number] {
   const ref = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   useEffect(() => {
@@ -119,11 +119,11 @@ function Frame({ low, high, x0, x1, y, top, base, unit }: { low: number | null; 
 }
 
 /** A value over the last runs. `close` leaves the limits out, so that small changes can be seen. */
-export function TrendChart({ name, unit, points, close }: { name: string; unit: string; points: TrendPoint[]; close?: boolean }) {
+export function TrendChart({ name, unit, points, close, most }: { name: string; unit: string; points: TrendPoint[]; close?: boolean; most?: number }) {
   const [ref, width] = useWidth()
   const height = 190, left = 52, right = 14, top = 14, bottom = 26
   const low = close ? null : steady(points.map((p) => p.low)), high = close ? null : steady(points.map((p) => p.high))
-  const [min, max] = range(points.map((p) => p.value), close ? [] : points.flatMap((p) => [p.low, p.high]))
+  const [min, max] = range(points.map((p) => p.value), close ? [] : points.flatMap((p) => [p.low, p.high]), most)
   const y = (value: number) => top + ((max - value) / (max - min)) * (height - top - bottom)
   const gap = Math.max(0, width - left - right - 16) / Math.max(points.length - 1, 1)
   const xs = points.map((_, index) => (points.length === 1 ? (left + width - right) / 2 : left + 8 + gap * index))

@@ -122,18 +122,19 @@ function Steps({ part, live, now, following }: { part: Part; live: Live; now: nu
   const end = useRef<HTMLDivElement>(null)
   useEffect(() => { if (following) end.current?.scrollIntoView({ block: 'nearest' }) }, [following, part.steps.length])
   const phases = new Set(part.steps.map((s) => s.phase))
+  const longest = Math.max(0.001, ...part.steps.filter((s) => s.verdict).map((s) => s.duration))
   const going = live.now?.place === part.key ? live.now : null
   if (!part.steps.length && !going) return <p className="soft">{part.state === 'running' ? 'The first step comes in a moment.' : 'No step was done.'}</p>
   return <div className="scroll"><table className="steps-done" aria-label="Steps">
     <thead><tr><th><span hidden>Result</span></th><th>Step</th><th>Result</th><th className="number">Time</th></tr></thead>
     <tbody>
-      {part.steps.map((step, index) => <StepRow key={index} step={step} heading={phases.size > 1 && step.phase !== part.steps[index - 1]?.phase ? PHASE[step.phase] : undefined} />)}
+      {part.steps.map((step, index) => <StepRow key={index} step={step} longest={longest} heading={phases.size > 1 && step.phase !== part.steps[index - 1]?.phase ? PHASE[step.phase] : undefined} />)}
       {going && <tr><td><StateIcon state="running" /></td><td colSpan={2}>{going.text}</td><td className="number">{duration(Math.max(0, (now - Date.parse(going.at)) / 1000))}</td></tr>}
     </tbody>
   </table><div ref={end} /></div>
 }
 
-function StepRow({ step, heading }: { step: StepLine; heading?: string }) {
+function StepRow({ step, longest, heading }: { step: StepLine; longest: number; heading?: string }) {
   const tone = step.verdict === 'failed' ? 'bad' : step.verdict === 'error' ? 'warn' : step.verdict ? '' : 'group'
   const curves = step.measurements?.filter((m) => (m.samples?.length ?? 0) > 2) ?? []
   // A curve of a good step waits behind a click, so that a long test stays short.
@@ -148,7 +149,7 @@ function StepRow({ step, heading }: { step: StepLine; heading?: string }) {
         {!step.detail && step.measurements?.filter((m) => m.verdict === 'failed').map((m) => <span key={m.name} className="expected">{m.name}: <b className="num">{number(m.value)} {m.unit}</b>, allowed {limits(m)}</span>)}
         {drawn.length > 0 && (tone === 'bad' ? <div className="measured">{drawn}</div> : <details className="measured"><summary>Show the curve</summary>{drawn}</details>)}
       </td>
-      <td className="number" title={`${step.start} s after the start of the test`}>{step.verdict && duration(step.duration)}</td>
+      <td className="number" title={`${step.start} s after the start of the test`}>{step.verdict && <span className="took">{duration(step.duration)}<i style={{ width: `${(step.duration / longest) * 100}%` }} aria-hidden /></span>}</td>
     </tr>
   </>
 }

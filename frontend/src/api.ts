@@ -59,6 +59,7 @@ export interface Overview {
   causes: Partial<Record<Cause | 'open', number>>
   failing: TestStatistics[]; unstable: TestStatistics[]; slow: TestStatistics[]
   benches: { name: string; busy: number }[]
+  components: { name: string; runs: Record<string, [passed: number, bad: number]> }[]
 }
 export interface PastResult { run: number; at: string; build: string; bench: string | null; row: string; verdict: Verdict; reason: string; duration: number; cause: Cause | null }
 export interface TrendPoint { run: number; at: string; build: string; bench: string | null; value: number; low: number | null; high: number | null; verdict: Measurement['verdict'] }
@@ -77,6 +78,7 @@ export interface Pipeline {
   id: number; project: string; name: string; version: number; content: PipelineContent
   changed_by: string; changed_at: string; schedules: Schedule[]
   last_run: { id: number; state: Run['state']; verdict: Verdict | null } | null
+  recent: { id: number; state: Run['state']; verdict: Verdict | null }[]
 }
 
 export interface TestRow {
@@ -121,7 +123,16 @@ export interface Bench {
   name: string; title: string; simulated: boolean; capabilities: string[]; registered: boolean; online: boolean
   last_seen: string | null; info: { agent?: string; framework?: string; system?: string }
   devices: Record<string, string>; checked_at: string | null; blocked: string
-  booked_by: string | null; booked_until: string | null; run: { id: number; title: string } | null
+  booked_by: string | null; booked_until: string | null; run: { id: number; title: string; started_at: string; usual: number | null } | null
+}
+export interface Past {
+  id: number; title: string; kind: Run['kind']; project: string; build: string
+  state: 'running' | 'finished'; verdict: Verdict | null; started_at: string; finished_at: string | null
+}
+/** What the benches have done, and what waits for them */
+export interface Activity {
+  since: string; until: string; benches: Record<string, Past[]>
+  waiting: { id: number; title: string; project: string; bench_wanted: string | null; created_by: string; created_at: string }[]
 }
 export interface History {
   runs: { id: number; build: string; verdict: Verdict; at: string }[]

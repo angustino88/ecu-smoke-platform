@@ -1,5 +1,6 @@
 import { FlaskConical, Plus } from 'lucide-react'
 import type { TestRow } from '../api'
+import { PartsBar } from '../charts/figures'
 import { useApp, useCanEdit, useTests } from '../data'
 import { testPath, useQueryState } from '../router'
 import { Badge, Choice, Empty, Failure, Loading, Page, Panel, SearchBox, Table, Tag } from '../ui'
@@ -21,6 +22,15 @@ export function TestsPage() {
   return <Page title="Tests" about="The tests of the platform and of this project. A test without its project data is not run"
     actions={canEdit && <a className="button main" href={testPath(project, 'new')}><Plus />New test</a>}>
     <Failure error={error} />
+    {data && data.length > 0 && <div className="components" role="group" aria-label="Components">{[...new Set(data.map((t) => t.component))].map((c) => {
+      const all = data.filter((t) => t.component === c)
+      const of = (state: TestRow['status']) => all.filter((t) => t.status === state).length
+      return <button key={c} className="tile" aria-pressed={component === c} onClick={() => setQuery({ component: component === c ? null : c })}>
+        <span>{names[c] ?? c}</span><strong>{of('ready')}<small> of {all.length} ready</small></strong>
+        <PartsBar label={c} bare parts={[{ key: 'ready', name: 'Ready', count: of('ready'), tone: 'good' }, { key: 'invalid', name: 'Mistake', count: of('invalid'), tone: 'bad' }, { key: 'not', name: 'Not set up', count: of('not set up'), tone: 'none' }, { key: 'off', name: 'Switched off', count: of('skipped'), tone: 'none' }]} />
+        <small>{[of('invalid') && `${of('invalid')} with a mistake`, of('not set up') && `${of('not set up')} not set up`, of('skipped') && `${of('skipped')} switched off`].filter(Boolean).join(', ') || 'Nothing is missing'}</small>
+      </button>
+    })}</div>}
     <div className="filters">
       <SearchBox value={search} onChange={(q) => setQuery({ q })} placeholder="Search ID or title" />
       <Choice label="State" value={status} onChange={(state) => setQuery({ state })} options={[

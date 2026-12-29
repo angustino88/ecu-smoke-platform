@@ -1,5 +1,6 @@
 /** Small rules of the pages, without React, so that they are easy to test */
-import type { Cause, History } from '../api'
+import type { Cause, History, Run } from '../api'
+import { duration } from '../ui/time'
 
 export const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const EVERY = { '*': 'every day', '1-5': 'Monday to Friday' }
@@ -90,4 +91,47 @@ export function compare(before: string, after: string): Line[] {
     else lines.push({ kind: 'new', text: b[j++]! })
   }
   return lines
+}
+
+/** How far a run is, from the time that the last ones needed. It never says 100 % before the end. */
+export function progress(started: string, usual: number, now: number): { share: number; text: string } {
+  const seconds = Math.max(0, (now - Date.parse(started)) / 1000), left = usual - seconds
+  return { share: Math.min(0.98, seconds / Math.max(usual, 1)), text: left > 0 ? `About ${duration(left < 60 ? Math.ceil(left / 10) * 10 : Math.ceil(left / 60) * 60)} left` : 'Takes longer than usual' }
+}
+
+const WIRES = { power: 'Supply', bus: 'CAN', debugger: 'Debugger', line: 'Lines', remote: 'Other computers' }
+export type Wire = keyof typeof WIRES
+
+/** What connects the PC of a bench with its ECU: from `rail:KL30` and `power` to Supply with KL30 */
+export function wires(capabilities: string[]): { kind: Wire; name: string; items: string[] }[] {
+  const found = new Map<Wire, string[]>()
+  for (const capability of capabilities) {
+    const [first, item] = capability.split(':') as [string, string | undefined]
+    const kind = (first === 'rail' ? 'power' : first) as Wire
+    if (!(kind in WIRES)) continue
+    found.set(kind, [...(found.get(kind) ?? []), ...(item ? [item] : [])])
+  }
+  return (Object.keys(WIRES) as Wire[]).filter((kind) => found.has(kind)).map((kind) => ({ kind, name: WIRES[kind], items: found.get(kind)! }))
+}
+
+/** Share of the tests that have passed, without those that did not run */
+export function passedShare({ counts }: { counts: Run['counts'] }): number | null {
+  const passed = counts.passed ?? 0, ran = passed + (counts.failed ?? 0) + (counts.error ?? 0)
+  return ran ? passed / ran : null
+}
+
+/** How many runs ended on each of the last days, the oldest day first */
+export function perDay(runs: { at: string }[], days: number, now = Date.now()): number[] {
+  const result = Array.from({ length: days }, () => 0)
+  for (const run of runs) {
+    const back = Math.floor((now - Date.parse(run.at)) / 86_400_000)
+    if (back >= 0 && back < days) result[days - 1 - back]!++
+  }
+  return result
+}
+
+/** The same for one test over its runs */
+export function passedOf(test: History['tests'][number]): number | null {
+  const ran = Object.values(test.verdicts).filter((v) => v === 'passed' || v === 'failed' || v === 'error')
+  return ran.length ? ran.filter((v) => v === 'passed').length / ran.length : null
 }

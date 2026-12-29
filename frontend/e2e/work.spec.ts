@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright'
 import { expect, PROJECT, ready, RUN, test } from './server'
 
 test('a failed run shows the first failure, and the keys go to the next one', async ({ page }) => {
@@ -67,6 +68,7 @@ test('search from everywhere with the keyboard', async ({ page }) => {
   await ready(page)
   await page.keyboard.press('Control+k')
   await page.keyboard.type('cycle time')
+  await expect(page.getByRole('option', { name: /cycle time/ })).toBeVisible() // the tests are loaded when the search opens
   await page.keyboard.press('Enter')
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('A sent message is on the bus with the correct cycle time and length')
   await page.keyboard.press('/')
@@ -152,4 +154,58 @@ test('a viewer cannot change anything', async ({ page, answers }) => {
   await expect(page.getByRole('button', { name: 'Files' })).toBeVisible()
   await expect(page.getByRole('button', { name: /Run again|Review/ })).toHaveCount(0)
   await expect(page.getByRole('link', { name: 'Settings' })).toHaveCount(0)
+})
+
+test('the picture of the tests opens a test, also with the keyboard', async ({ page }) => {
+  await page.goto(RUN)
+  const heading = page.locator('.detail').getByRole('heading', { level: 2 })
+  await expect(heading).toHaveText('COM-001[BodyStatus]')
+  const map = page.getByRole('group', { name: /^Tests of Smoke/ })
+  await map.locator('i').first().hover()
+  await expect(page.locator('.chart-tip')).toContainText('BASE-001')
+  await map.locator('i').first().click()
+  await expect(heading).toHaveText('BASE-001')
+  await page.mouse.move(0, 0)
+  await map.focus()
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Enter')
+  await expect(heading).toHaveText('BASE-003')
+})
+
+test('the time of a run shows the slowest test first', async ({ page }) => {
+  await page.goto(`${RUN}?tab=time`)
+  await page.getByRole('button', { name: 'Slowest first' }).click()
+  const rows = page.locator('.waterfall button')
+  const name = await rows.first().locator('code').innerText()
+  await rows.first().click()
+  await expect(page.locator('.detail').getByRole('heading', { level: 2 })).toHaveText(name)
+})
+
+test('the benches: who works, how long, what waits and why', async ({ page, answers }) => {
+  const [first, second] = answers['/benches'] as Record<string, unknown>[]
+  Object.assign(first!, { registered: true, online: true, blocked: 'New relay card (Tim)' })
+  Object.assign(second!, { run: { id: 102, title: 'Nightly', started_at: '2026-12-29T02:29:00Z', usual: 240 } })
+  await page.goto('/benches')
+  await expect(page.getByText('About 3 min left')).toBeVisible()
+  await expect(page.getByRole('listitem').filter({ hasText: 'Run 103, Nightly' })).toContainText('bench-01 is blocked: New relay card (Tim)')
+  await page.getByRole('button', { name: /^Working/ }).click()
+  await expect(page).toHaveURL(/show=busy/)
+  await expect(page.locator('.bench')).toHaveCount(1)
+  const { violations } = await new AxeBuilder({ page }).analyze()
+  expect(violations.map((v) => v.id)).toEqual([])
+  await page.getByRole('group', { name: /^simulation: / }).focus()
+  await page.keyboard.press('ArrowLeft')
+  await expect(page.locator('.chart-tip')).toContainText('Run 102, Nightly')
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(RUN)
+})
+
+test('from a red field of the overview to the failed tests', async ({ page }) => {
+  await page.goto(`${PROJECT}/overview`)
+  await page.getByRole('row', { name: /^COM/ }).getByRole('link', { name: /^Run 102: [1-9]/ }).click()
+  await expect(page).toHaveURL(/runs\/102\?q=COM$/)
+  await page.goBack()
+  await page.getByRole('button', { name: 'Share that passes' }).click()
+  await expect(page.getByRole('group', { name: /^Share of tests that pass in the last/ })).toBeVisible()
 })

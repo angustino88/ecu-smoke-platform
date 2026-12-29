@@ -3,7 +3,7 @@
 import copy
 import logging
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -190,6 +190,45 @@ def _leave_out_passed(s: Session, old: Run, run: Run) -> None:
                 step["suite.run"] = {"level": level, "only": chosen}
     run.payload = old.payload | {"pipeline": pipeline}
     run.kind, run.title = "try", f"{old.title}: failed tests of run {old.id}"
+
+
+def usual(s: Session, run: Run) -> float | None:
+    """Seconds that this pipeline normally needs, so that a page can say how far a run is"""
+    if not run.pipeline_id:
+        return None
+    query = select(Run.started_at, Run.finished_at).where(
+        Run.pipeline_id == run.pipeline_id,
+        Run.kind == "pipeline",
+        Run.state == "finished",
+        Run.verdict.in_(("passed", "failed")),
+        Run.started_at.is_not(None),
+        Run.id != run.id,
+    )
+    times = [
+        (end - start).total_seconds()
+        for start, end in s.execute(query.order_by(Run.id.desc()).limit(5))
+    ]
+    return sum(times) / len(times) if times else None
+
+
+def activity(s: Session, since: datetime) -> dict[str, Any]:
+    """What each bench has done since then, oldest first, and what still waits"""
+    query = select(Run).where(
+        Run.bench.is_not(None),
+        Run.started_at.is_not(None),
+        (Run.finished_at >= since) | (Run.state == "running"),
+    )
+    benches: dict[str, list[dict[str, Any]]] = {}
+    for run in reversed(list(s.scalars(query.order_by(Run.id.desc()).limit(2000)))):
+        names = ("id", "title", "kind", "project", "state", "verdict", "started_at", "finished_at")
+        entry = {name: getattr(run, name) for name in names} | {"build": run.build_version}
+        benches.setdefault(run.bench, []).append(entry)
+    waiting = s.scalars(select(Run).filter_by(state="queued").order_by(Run.id).limit(50))
+    names = ("id", "title", "project", "bench_wanted", "created_by", "created_at")
+    return {
+        "benches": benches,
+        "waiting": [{name: getattr(run, name) for name in names} for run in waiting],
+    }
 
 
 # ---- For the agent

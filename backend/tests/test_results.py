@@ -1,5 +1,7 @@
 """Statistics, reviews and comparison of runs"""
 
+from datetime import timedelta
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -214,3 +216,40 @@ def test_a_mistake_of_the_server_can_be_found_in_the_log(monkeypatch, caplog):
     number = answer.headers["x-request-id"]
     assert (answer.status_code, number in answer.json()["detail"]) == (500, True)
     assert number in caplog.text and "ZeroDivisionError" in caplog.text
+
+
+def test_overview_counts_each_component_in_each_run(tester, do_run):
+    first = do_run(_test("A-1"), _test("A-2", "error", "x"), _test("B-1"))
+    second = do_run(_test("A-1"), _test("A-2"), _test("B-1", "not set up", "y"))
+    found = {c["name"]: c["runs"] for c in tester.get("/projects/demo/overview")["components"]}
+    assert found == {"A": {str(first): [1, 1], str(second): [2, 0]}, "B": {str(first): [1, 0]}}
+
+
+def test_what_the_benches_have_done(tester, viewer, do_run, pipeline, database):
+    first = do_run(_test("A-1"))
+    second = do_run(_test("A-1", "failed", "x"))
+    for run_id, days in ((first, 3), (second, 0)):
+        with database() as s:
+            run = s.get(Run, run_id)
+            run.finished_at -= timedelta(days=days)
+            run.started_at = run.finished_at - timedelta(seconds=60)
+    running = tester.call("POST", "/runs", pipeline_id=pipeline)["id"]
+    with database() as s:
+        runs.lease(s, "sim", INFO)
+    waiting = tester.call("POST", "/runs", pipeline_id=pipeline, bench="sim")["id"]
+
+    found = viewer.get("/benches/activity")
+    assert [(r["id"], r["verdict"]) for r in found["benches"]["sim"]] == [
+        (second, "failed"),
+        (running, None),
+    ]
+    assert [(r["id"], r["bench_wanted"]) for r in found["waiting"]] == [(waiting, "sim")]
+    assert len(viewer.get("/benches/activity?hours=100")["benches"]["sim"]) == 3
+    viewer.get("/benches/activity?hours=0", 422)
+
+    bench = next(b for b in viewer.get("/benches") if b["name"] == "sim")
+    assert (bench["run"]["id"], bench["run"]["usual"]) == (running, 60)
+    assert viewer.get(f"/runs/{running}")["usual"] == 60
+    (one,) = viewer.get("/pipelines?project=demo")
+    assert [r["id"] for r in one["recent"]] == [first, second, running, waiting]
+    assert one["last_run"]["id"] == waiting
