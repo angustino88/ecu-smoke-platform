@@ -1,5 +1,7 @@
 """Relay modules on a COM port. The bench file has the bytes for each line."""
 
+from typing import Any
+
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from ecu_smoke.drivers.base import DeviceConfig, IoDevice, driver
@@ -29,7 +31,7 @@ class RelayConfig(DeviceConfig):
 @driver("serial-relay")
 class SerialRelay(IoDevice):
     Config = RelayConfig
-    _serial = None
+    _serial: Any = None  # not open yet
 
     @property
     def lines(self) -> set[str]:

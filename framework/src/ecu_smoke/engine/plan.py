@@ -71,6 +71,14 @@ def split_step(raw: Any) -> tuple[str, dict[str, Any]]:
     return name, {cls.short: args}
 
 
+def _chosen(model: Any) -> tuple[Any, list[str]]:
+    return model.level, model.only
+
+
+def _names(test: TestCase) -> set[str]:
+    return {test.id, test.component} | {f"tag:{tag}" for tag in test.tags}
+
+
 def capabilities(bench: BenchConfig) -> set[str]:
     """What a bench has, in the words of `Step.needs`"""
     from ecu_smoke.drivers.base import drivers
@@ -152,15 +160,16 @@ class Planner:
         level: Literal["smoke", "full"] = "full",
         only: Iterable[str] = (),
     ) -> list[PlannedTest]:
-        """`only`: components or test IDs"""
+        """`only`: components, test IDs, or `tag:name`"""
         wanted, result = set(only), []
-        unknown = wanted - set(self.tests.tests) - {t.component for t in self.tests.tests.values()}
+        known = {name for test in self.tests.tests.values() for name in _names(test)}
+        unknown = wanted - known
         if unknown:
-            raise SpecError(f"there is no test or component {', '.join(sorted(unknown))}")
+            raise SpecError(f"there is no test, component or tag {', '.join(sorted(unknown))}")
         gates = self.tests.gates
         ordered = sorted(self.tests.tests.values(), key=lambda t: t.component not in gates)
         for test in ordered:
-            if wanted and not {test.id, test.component} & wanted:
+            if wanted and not _names(test) & wanted:
                 continue
             if (
                 self.project.components is not None
@@ -192,7 +201,7 @@ class Planner:
         except SpecError as error:
             return [PlannedTest(test, status="invalid", reason=str(error))]
         if level == "smoke" and test.level != "smoke":
-            rows = [row for row in rows if row.get(test.smoke_if)]
+            rows = [row for row in rows if row.get(str(test.smoke_if))]
         return [self._one(test, row, number) for number, row in enumerate(rows, 1)]
 
     def _one(self, test: TestCase, row: dict[str, Any], number: int = 0) -> PlannedTest:
@@ -231,7 +240,7 @@ class Planner:
                 planned.steps = self._steps(stage.steps, scope, planned.needs, "steps")
                 for step in planned.steps:
                     if step.name == "suite.run":
-                        step.tests = self.plan(bench, step.model.level, step.model.only)
+                        step.tests = self.plan(bench, *_chosen(step.model))
                         wrong = [t for t in step.tests if t.status == "invalid"]
                         if wrong:
                             raise SpecError(f"{wrong[0].key}: {wrong[0].reason}")
@@ -279,7 +288,7 @@ class Planner:
                 inner = resolve(inner, scope)
             model = validate(name, outer | {"steps": inner})
             if name == "repeat":
-                outer["times"] = model.times
+                outer["times"] = getattr(model, "times")  # noqa: B009
             return PlannedStep(
                 name,
                 outer,

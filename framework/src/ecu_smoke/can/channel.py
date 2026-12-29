@@ -10,7 +10,7 @@ from typing import Any
 
 import can
 
-from ecu_smoke.can.database import Database
+from ecu_smoke.can.database import Database, decode
 from ecu_smoke.can.restbus import Restbus
 from ecu_smoke.errors import BenchError, CheckFailed
 from ecu_smoke.spec.models import BenchBus
@@ -23,15 +23,30 @@ class Frame:
     data: bytes
 
 
+@dataclass(frozen=True)
+class TraceLine:
+    """One frame of the bus, also one that this PC has sent"""
+
+    seen: float
+    received: bool
+    id: int
+    data: bytes
+
+
 class _Monitor(can.Listener):
     def __init__(self) -> None:
         self.changed = threading.Condition()
+        self.trace: deque[TraceLine] = deque(maxlen=500)
         self.frames: dict[int, deque[Frame]] = defaultdict(lambda: deque(maxlen=2000))
 
     def on_message_received(self, msg: can.Message) -> None:
-        if msg.is_error_frame or msg.is_remote_frame or not msg.is_rx:
+        if msg.is_error_frame or msg.is_remote_frame:
             return
+        line = TraceLine(time.monotonic(), msg.is_rx, msg.arbitration_id, bytes(msg.data))
         with self.changed:
+            self.trace.append(line)
+            if not msg.is_rx:
+                return
             self.frames[msg.arbitration_id].append(
                 Frame(msg.timestamp, time.monotonic(), bytes(msg.data))
             )
@@ -80,7 +95,7 @@ class CanChannel:
 
     def _open_bus(self) -> None:
         config = self.config
-        fd = {"fd": True, "data_bitrate": config.data_bitrate} if config.fd else {}
+        fd: dict[str, Any] = {"fd": True, "data_bitrate": config.data_bitrate} if config.fd else {}
         try:
             self.bus = can.Bus(
                 interface=config.interface,
@@ -162,11 +177,33 @@ class CanChannel:
                     return None
                 self._monitor.changed.wait(left)
 
+    def trace(self, before: float, most: int) -> list[dict[str, Any]]:
+        """The last frames before a moment, with their signals, for people who look for a cause"""
+        with self._monitor.changed:
+            lines = [line for line in self._monitor.trace if line.seen <= before][-most:]
+        result = []
+        for line in lines:
+            name, signals = (
+                self.database.describe(line.id, line.data) if self.database else ("", {})
+            )
+            result.append(
+                {
+                    "time": round(line.seen - before, 4),
+                    "bus": self.name,
+                    "direction": "from ECU" if line.received else "to ECU",
+                    "id": line.id,
+                    "name": name,
+                    "data": line.data.hex(" ").upper(),
+                    "signals": signals,
+                }
+            )
+        return result
+
     def decode(self, message: str, data: bytes) -> dict[str, Any]:
         definition = self._definition(message)
         if len(data) != definition.length:
             raise CheckFailed(f"{message} has {len(data)} bytes, expected {definition.length}")
-        return definition.decode(data, decode_choices=False)
+        return decode(definition, data)
 
     def last_seen(self) -> float:
         """When the ECU has last sent any of its messages, as `time.monotonic()`."""

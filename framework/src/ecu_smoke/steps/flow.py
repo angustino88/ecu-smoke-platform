@@ -51,7 +51,7 @@ class SuiteRun(Step):
     """Runs the tests of the platform and of the project. Only for the stages of a pipeline"""
 
     level: Literal["smoke", "full"] = "smoke"
-    only: list[str] = Field([], description="Components or test IDs. Empty: all")
+    only: list[str] = Field([], description="Components, test IDs or `tag:name`. Empty: all")
     short = "level"
 
     @classmethod

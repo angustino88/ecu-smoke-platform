@@ -13,3 +13,5 @@ certs/
 dist/
 node_modules/
 results/
+.coverage
+.mypy_cache/

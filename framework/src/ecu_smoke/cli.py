@@ -34,13 +34,22 @@ def _parser() -> argparse.ArgumentParser:
             )
         if "choice" in groups:
             command.add_argument("--level", choices=["smoke", "full"], default="full")
-            command.add_argument("only", nargs="*", help="components or test IDs. Empty: all")
+            command.add_argument(
+                "only", nargs="*", help="components, test IDs or tag:NAME. Empty: all"
+            )
         return command
 
     run = add("run", "Runs tests and writes a report", "tests", "project", "bench", "choice", "run")
     run.add_argument("-o", "--output", type=Path, help="folder for the report and the bus log")
     run.add_argument("--build", action="append", default=[], metavar="NAME=VALUE")
     run.add_argument("--defect", action="append", default=[], help="breaks the simulated ECU")
+    run.add_argument(
+        "--repeat",
+        type=int,
+        default=1,
+        metavar="N",
+        help="N runs, to find tests that are not stable",
+    )
     pipeline = add(
         "pipeline", "Runs a pipeline without the server", "tests", "project", "bench", "run"
     )
@@ -62,9 +71,10 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(arguments: list[str] | None = None) -> int:
     args = _parser().parse_args(arguments)
-    logging.basicConfig(
-        level=logging.INFO if args.verbose else logging.WARNING, format="%(message)s"
-    )
+    screen = logging.StreamHandler()
+    # On the handler and not on the logger, because `run.log` always gets everything
+    screen.setLevel(logging.INFO if args.verbose else logging.WARNING)
+    logging.basicConfig(format="%(message)s", handlers=[screen])
     logging.getLogger("can").setLevel(logging.ERROR)
     logging.getLogger("isotp").setLevel(logging.ERROR)
     try:
@@ -120,10 +130,37 @@ def _run(args) -> int:
     if any(item.status == "invalid" for item in planned):
         _print_problems(planned)
         return WRONG_FILES
-    bench = Bench(config, project, _output(args, project))
-    if args.defect:
-        bench.break_simulation(args.defect)
-    return _finish(bench, tests, build, lambda runner: runner.run(planned))
+    if args.repeat < 1:
+        raise SmokeError("--repeat needs a number from 1")
+    output, results, code = _output(args, project), [], 0
+    for number in range(1, args.repeat + 1):
+        folder = output / f"{number:03}" if args.repeat > 1 else output
+        bench = Bench(config, project, folder)
+        if args.defect:
+            bench.break_simulation(args.defect)
+        result = _finish(bench, tests, build, lambda runner: runner.run(planned))
+        results.append(result)
+        code = max(code, 0 if result.verdict == "passed" else 1)
+        if result.verdict == "canceled":
+            break
+    return _stability(results, output) if args.repeat > 1 else code
+
+
+def _stability(results, output: Path) -> int:
+    """A test whose verdict changes on the same software and bench cannot be trusted."""
+    from ecu_smoke.report.stability import stability
+
+    found = stability(results)
+    (output / "stability.json").write_text(json.dumps(found, indent=1), encoding="utf-8")
+    unstable = [test for test in found["tests"] if not test["stable"]]
+    print(f"\n{found['runs']} runs: {len(found['tests']) - len(unstable)} tests are stable")
+    for test in unstable:
+        counts = ", ".join(f"{number} {verdict}" for verdict, number in test["verdicts"].items())
+        print(f"not stable  {test['test']}: {counts}")
+    good = all(
+        set(test["verdicts"]) <= {"passed", "not set up", "skipped"} for test in found["tests"]
+    )
+    return 0 if good and not unstable else 1
 
 
 def _output(args, project) -> Path:
@@ -133,9 +170,9 @@ def _output(args, project) -> Path:
     return output
 
 
-def _finish(bench, tests, build, run) -> int:
+def _finish(bench, tests, build, run):
     from ecu_smoke.engine.runner import Runner
-    from ecu_smoke.report.html import write
+    from ecu_smoke.report import write
 
     cancel = threading.Event()
     signal.signal(signal.SIGINT, lambda *_: cancel.set())
@@ -152,7 +189,7 @@ def _finish(bench, tests, build, run) -> int:
     if result.problem:
         print(f"Error: {result.problem}")
     print(f"\n{result.verdict.upper()}: {counts} in {result.duration:.1f} s\nReport: {report}")
-    return 0 if result.verdict == "passed" else 1
+    return result
 
 
 def _ask(message: str, timeout: float, cancel: threading.Event) -> tuple[bool, str]:
@@ -171,7 +208,8 @@ def _pipeline(args) -> int:
             print(f"invalid     {stage.stage.name}: {stage.reason}")
         return WRONG_FILES
     bench = Bench(config, project, _output(args, project))
-    return _finish(bench, tests, build, lambda runner: runner.run_pipeline(stages))
+    result = _finish(bench, tests, build, lambda runner: runner.run_pipeline(stages))
+    return 0 if result.verdict == "passed" else 1
 
 
 def _spec(args) -> int:
@@ -212,13 +250,20 @@ def _steps(args) -> int:
 
 
 def _schema(args) -> int:
+    from pydantic import BaseModel
+
     from ecu_smoke.spec.models import BenchConfig, Pipeline, Project, TestFile
     from ecu_smoke.steps import steps
 
     if args.kind == "steps":
         found = {name: cls.model_json_schema() for name, cls in steps().items()}
     else:
-        models = {"tests": TestFile, "project": Project, "bench": BenchConfig, "pipeline": Pipeline}
+        models: dict[str, type[BaseModel]] = {
+            "tests": TestFile,
+            "project": Project,
+            "bench": BenchConfig,
+            "pipeline": Pipeline,
+        }
         model = models[args.kind]
         found = model.model_json_schema()
     print(json.dumps(found, indent=1))

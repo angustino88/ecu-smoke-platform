@@ -237,7 +237,7 @@ Short form: `suite.run: <level>`
 | Field | Value | Needed | Notes |
 |---|---|---|---|
 | `level` | `smoke`, `full` |  |  |
-| `only` | list |  | Components or test IDs. Empty: all |
+| `only` | list |  | Components, test IDs or `tag:name`. Empty: all |
 
 ## `t32.cpu`
 

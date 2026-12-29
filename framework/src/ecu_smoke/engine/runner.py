@@ -1,11 +1,14 @@
 """Runs planned tests on a bench. Cleans up after each test and after the run, whatever happens."""
 
+import logging
+import platform
 import threading
 import time
 import traceback
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
 import ecu_smoke
@@ -18,12 +21,48 @@ from ecu_smoke.spec.files import TestSet
 from ecu_smoke.spec.variables import resolve
 from ecu_smoke.steps import steps as all_steps
 
+log = logging.getLogger(__name__)
+PACKAGES = ["python-can", "cantools", "can-isotp", "udsoncan", "pyvisa", "nidaqmx"]
+PACKAGES += ["lauterbach-trace32-rcl", "paramiko"]
+
 type Result = TestResult | StageResult
 type Listener = Callable[[str, dict[str, Any]], None]
 
 
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="milliseconds")
+
+
+def environment() -> dict[str, str]:
+    """Programs that can change a result"""
+    found = {"python": platform.python_version(), "system": platform.platform()}
+    for name in PACKAGES:
+        try:
+            found[name] = version(name)
+        except PackageNotFoundError:
+            continue
+    return found
+
+
+@contextmanager
+def _run_log(bench: Bench) -> Iterator[None]:
+    """`run.log` next to the report: what happened, with the time of day"""
+    if not bench.output:
+        yield
+        return
+    bench.output.mkdir(parents=True, exist_ok=True)
+    handler = logging.FileHandler(bench.output / "run.log", encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s.%(msecs)03d  %(message)s", "%H:%M:%S"))
+    root = logging.getLogger("ecu_smoke")
+    level = root.level
+    root.setLevel(logging.INFO)
+    root.addHandler(handler)
+    try:
+        yield
+    finally:
+        root.removeHandler(handler)
+        root.setLevel(level)
+        handler.close()
 
 
 def _verdict(error: Exception) -> str:
@@ -55,17 +94,30 @@ class Runner:
         self.bench = bench
         self.tests = tests
         self.build = bench.project.build | (build or {})
-        self._emit = listener or (lambda kind, data: None)
+        self._listener = listener or (lambda kind, data: None)
         self._lines: list[str] = []
         self.ctx = Context(bench, self.build, cancel, self._lines.append, ask)
 
+    def _emit(self, kind: str, data: dict[str, Any]) -> None:
+        place = " ".join(filter(None, [data.get("stage"), data.get("test")]))
+        if kind == "step":
+            texts = [f"{data['text']}", f"{data['verdict'] or 'group'}", f"{data['detail']}"]
+            log.info("%s | %s", place, " | ".join(filter(None, texts)))
+            for line in data["log"]:
+                log.info("%s |     %s", place, line)
+        elif kind.endswith("_finished"):
+            log.info(
+                "%s | %s in %.3f s %s", place, data["verdict"], data["duration"], data["reason"]
+            )
+        self._listener(kind, data)
+
     def run(self, planned: Iterable[PlannedTest]) -> RunResult:
-        with self._connected() as result:
+        with _run_log(self.bench), self._connected() as result:
             self._tests(planned, result)
         return result
 
     def run_pipeline(self, stages: Iterable[PlannedStage]) -> RunResult:
-        with self._connected() as result:
+        with _run_log(self.bench), self._connected() as result:
             good, canceled = True, False
             for planned in stages:
                 stage = StageResult(planned.stage.name)
@@ -98,6 +150,7 @@ class Runner:
             tests_version=", ".join(f"{i.name} {i.version}" for i in self.tests.info),
             framework=ecu_smoke.__version__,
             simulated=self.bench.simulation is not None,
+            environment=environment(),
             components={k: v for i in self.tests.info for k, v in i.components.items()},
         )
         start = time.monotonic()
@@ -166,6 +219,8 @@ class Runner:
             test = TestResult(
                 item.test.id, item.row, item.test.title, item.test.component, item.test.level, stage
             )
+            test.references, test.tags = item.test.references, item.test.tags
+            test.owner = item.test.owner
             tests.append(test)
             result.tests.append(test)
             if item.status != "ready":
@@ -200,6 +255,8 @@ class Runner:
                 self._steps(getattr(item, phase), test, phase, 0)
             except Exception as error:
                 verdict, reason = _verdict(error), _reason(error)
+                if test.verdict == "passed" and verdict != "canceled":
+                    test.evidence = self.bench.snapshot()
                 if phase == "setup" and verdict == "failed":
                     reason = f"before the test: {reason}"
                 if test.verdict == "passed":
@@ -244,6 +301,7 @@ class Runner:
         result = StepResult(step.name, *step.text, depth, phase, "passed")
         test.steps.append(result)
         self._lines.clear()
+        self.ctx.measurements = []
         if all_steps()[step.name].slow:
             self._emit("step_started", _place(test) | {"text": result.text, "depth": depth})
         start = time.monotonic()
@@ -262,7 +320,9 @@ class Runner:
             result.start = round(start - self._start, 3)
             result.duration = round(time.monotonic() - start, 3)
             result.log = list(self._lines)
-            self._emit("step", _place(test) | vars(result))
+            result.measurements = self.ctx.measurements
+            shown = vars(result) | {"measurements": [vars(m) for m in result.measurements]}
+            self._emit("step", _place(test) | shown)
 
 
 def _short(test: Result) -> dict[str, Any]:

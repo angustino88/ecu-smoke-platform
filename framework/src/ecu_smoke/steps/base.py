@@ -95,6 +95,14 @@ class NumberCheck(Step):
             return False
         return (self.min is None or value >= self.min) and (self.max is None or value <= self.max)
 
+    def limits(self) -> tuple[float | None, float | None]:
+        """The lowest and the highest good value"""
+        low, high = self.min, self.max
+        if self.equals is not None:
+            low = max(self.equals - self.tolerance, low if low is not None else -math.inf)
+            high = min(self.equals + self.tolerance, high if high is not None else math.inf)
+        return low, high
+
     def wanted(self) -> str:
         return limits(self.model_dump())
 

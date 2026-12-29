@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
+from ecu_smoke.engine.measure import Curve, Measurement, Point, measurement
 from ecu_smoke.errors import BenchError, Canceled, CheckFailed, SmokeError
 from ecu_smoke.spec.types import format_duration
 
@@ -32,6 +33,7 @@ class Context:
         self.cancel = cancel or threading.Event()
         self.log = log or (lambda text: None)
         self._ask = ask
+        self.measurements: list[Measurement] = []  # of the current step
         self.powered_at = float("-inf")
         self.start_test(float("inf"))
 
@@ -112,6 +114,23 @@ class Context:
 
     # ---- Checks
 
+    def measure(
+        self,
+        name: str,
+        value: float,
+        unit: str = "",
+        low: float | None = None,
+        high: float | None = None,
+        samples: list[Point] | None = None,
+        good: bool | None = None,
+    ) -> Measurement:
+        """Keeps a measured value for the report and for the trend over many runs.
+
+        It does not decide the verdict of the step: raise CheckFailed for that."""
+        found = measurement(name, value, unit, low, high, samples, good)
+        self.measurements.append(found)
+        return found
+
     def expect[T](
         self,
         what: str,
@@ -127,15 +146,18 @@ class Context:
         while True:
             value = read()
             now = time.monotonic()
-            right = value is not None and accepts(value)
-            if right:
+            if value is not None and accepts(value):
                 right_since = now if right_since is None else right_since
                 if now - right_since >= holds:
+                    if within:
+                        took = (right_since - start) * 1000
+                        self.measure(f"{what}: reaction time", took, "ms", high=within * 1000)
                     after = format_duration(round(right_since - start, 3))
                     return f"{show(value)} after {after}"
             elif right_since is not None and now - start > within:
                 held = format_duration(round(now - right_since, 3))
-                raise CheckFailed(f"{what} changed to {show(value)} after {held}")
+                now_is = "nothing" if value is None else show(value)
+                raise CheckFailed(f"{what} changed to {now_is} after {held}")
             else:
                 right_since = None
                 if now - start > within:
@@ -147,13 +169,28 @@ class Context:
     def expect_number(
         self, check: NumberCheck, what: str, read: Callable[[], float | None], unit: str = ""
     ) -> str:
+        curve, start = Curve(), time.monotonic()
+
         def show(value: float) -> str:
             return f"{value:.6g} {unit}".rstrip()
 
+        def sample() -> float | None:
+            value = read()
+            if value is not None:
+                curve.add(time.monotonic() - start, value)
+            return value
+
+        good = False
         try:
-            return self.expect(what, read, check.accepts, check.within, check.holds, show)
+            text = self.expect(what, sample, check.accepts, check.within, check.holds, show)
+            good = True
+            return text
         except CheckFailed as error:
             raise CheckFailed(f"{error}, expected {check.wanted()} {unit}".rstrip()) from error
+        finally:
+            if curve.points:
+                low, high = check.limits()
+                self.measure(what, curve.points[-1][1], unit, low, high, curve.points, good)
 
     def wait_for_frame(
         self, channel: CanChannel, message: str, since: float, end: float

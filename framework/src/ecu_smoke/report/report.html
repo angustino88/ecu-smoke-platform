@@ -5,88 +5,157 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ run.project }}: {{ run.verdict }}</title>
 <style>
-:root { --text:#1c2430; --soft:#5b6675; --line:#d9dee5; --back:#fff; --panel:#f5f7f9;
-  --good:#1a7f4b; --bad:#c22f2f; --warn:#9a5b00; }
-@media (prefers-color-scheme: dark) { :root { --text:#e6e9ee; --soft:#9aa5b4; --line:#333c48;
-  --back:#14181e; --panel:#1c222b; --good:#4cc38a; --bad:#ff7b72; --warn:#e0a44c; } }
+:root { color-scheme:light dark;
+  --text:light-dark(#16191f,#e8eaee); --soft:light-dark(#5a6270,#a0a8b5); --line:light-dark(#dfe3e8,#2f353e);
+  --page:light-dark(#f6f7f9,#0f1216); --card:light-dark(#fff,#171b21); --sunk:light-dark(#f1f3f6,#1f242c);
+  --accent:light-dark(#1f5fd0,#6ea3ff);
+  --good:light-dark(#167a45,#4cc78a); --good-back:light-dark(#dff3e7,#15382a);
+  --bad:light-dark(#c0271d,#ff7d74); --bad-back:light-dark(#fce5e3,#46201e);
+  --warn:light-dark(#8f5300,#f0b04e); --warn-back:light-dark(#fdeccd,#40300f);
+  --none-back:light-dark(#e9ecf0,#2a303a) }
 * { box-sizing:border-box }
-body { margin:0 auto; max-width:1100px; padding:24px 16px 64px; background:var(--back);
-  color:var(--text); font:15px/1.5 system-ui, "Segoe UI", sans-serif }
-h1 { font-size:24px; margin:0 0 4px } h2 { font-size:18px; margin:32px 0 8px }
-.soft { color:var(--soft) } .v { font-weight:600; white-space:nowrap }
-.passed { color:var(--good) } .failed { color:var(--bad) } .error, .canceled { color:var(--warn) }
-.notsetup, .skipped, .notrun { color:var(--soft) }
+body { margin:0; background:var(--page); color:var(--text); font:14px/1.5 Inter,"Segoe UI",system-ui,sans-serif }
+main { max-width:1180px; margin:0 auto; padding:28px 20px 72px }
+h1 { font-size:26px; line-height:1.2; margin:0; font-weight:650; letter-spacing:-.01em }
+h2 { font-size:17px; margin:36px 0 10px; font-weight:650 }
+h3 { font-size:13px; margin:18px 0 6px; font-weight:600 }
+.soft { color:var(--soft) } .num { font-variant-numeric:tabular-nums; white-space:nowrap }
+header { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; margin-bottom:18px }
+.v { display:inline-block; font-weight:600; font-size:12px; line-height:20px; padding:0 8px; border-radius:10px;
+  white-space:nowrap; background:var(--none-back); color:var(--text) }
+.v::first-letter { text-transform:uppercase }
+.passed { background:var(--good-back); color:var(--good) }
+.failed { background:var(--bad-back); color:var(--bad) } .error { background:var(--warn-back); color:var(--warn) }
+header .v { font-size:15px; line-height:28px; padding:0 13px; border-radius:14px }
+.card { background:var(--card); border:1px solid var(--line); border-radius:8px }
+.facts { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:14px 24px; padding:16px 18px; margin:0 }
+.facts dt { color:var(--soft); font-size:12px } .facts dd { margin:0; font-weight:550; overflow-wrap:anywhere }
+.bar { display:flex; gap:2px; height:12px; margin:18px 0 10px } .bar i { border-radius:3px; min-width:4px }
+i.passed { background:var(--good) } i.failed { background:var(--bad) } i.error { background:var(--warn) }
+i.canceled, i.notsetup, i.skipped, i.notrun { background:light-dark(#aab2bd,#5b6574) }
+.legend { display:flex; flex-wrap:wrap; gap:4px 20px } .legend i { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:6px }
+.legend b { font-variant-numeric:tabular-nums }
 .scroll { overflow-x:auto }
 table { border-collapse:collapse; width:100% }
-th, td { text-align:left; padding:5px 10px 5px 0; border-bottom:1px solid var(--line); vertical-align:top }
-th { color:var(--soft); font-weight:500 } td.n { text-align:right; font-variant-numeric:tabular-nums }
-details { border:1px solid var(--line); border-radius:6px; margin:6px 0; padding:8px 12px }
-summary { cursor:pointer; display:flex; gap:12px; flex-wrap:wrap; align-items:baseline }
-summary .title { flex:1 1 260px } summary .v { width:84px }
-.reason { margin:6px 0; overflow-wrap:anywhere }
-pre { background:var(--panel); padding:8px; margin:4px 0; overflow-x:auto; font-size:13px }
+th, td { text-align:left; padding:7px 14px; border-bottom:1px solid var(--line); vertical-align:top }
+tr:last-child > td { border-bottom:0 }
+th { color:var(--soft); font-weight:550; font-size:12px; white-space:nowrap } .r { text-align:right }
+details { margin:6px 0; background:var(--card); border:1px solid var(--line); border-radius:8px }
+summary { cursor:pointer; display:grid; grid-template-columns:88px minmax(0,1fr) auto; gap:12px; align-items:baseline; padding:9px 14px }
+summary:hover { background:var(--sunk) }
+summary code { font-weight:600 } summary .v { justify-self:start }
+code, .mono, pre { font-family:"JetBrains Mono","Cascadia Mono",Consolas,ui-monospace,monospace; font-size:12.5px }
+.body { border-top:1px solid var(--line); padding:4px 0 10px } .body > p, .body > h3 { margin-left:14px; margin-right:14px }
+.reason { padding:9px 12px; border-radius:6px; overflow-wrap:anywhere; white-space:pre-line } .reason.canceled { background:var(--none-back) }
+tr.bad > td { background:color-mix(in srgb,var(--bad-back) 45%,transparent) }
+pre { background:var(--sunk); border-radius:6px; padding:8px 10px; margin:6px 0 0; overflow-x:auto; white-space:pre-wrap }
+.meas { margin-top:8px } .meas b { font-weight:600 }
+.curve { display:block; width:100%; max-width:560px; margin-top:4px } .curve text { font-size:11px; fill:var(--soft) }
+.grid { stroke:var(--line); fill:none } .line { stroke:var(--accent); stroke-width:2; fill:none; stroke-linejoin:round }
+.dot { fill:var(--accent); stroke:var(--card); stroke-width:2 } .band { fill:var(--good); opacity:.14 }
+.trace td { padding:3px 14px } .trace tr.ecu td:first-child { box-shadow:inset 3px 0 var(--accent) }
+@media print { details { break-inside:avoid } body { background:#fff } main { max-width:none; padding:0 } }
 </style>
 </head>
 <body>
 {% macro verdict(v) %}<span class="v {{ v|replace(' ', '') }}">{{ v }}</span>{% endmacro %}
+
 {% macro steps(t) %}
 {% if t.steps %}<div class="scroll"><table>
-<tr><th>Step</th><th>Expected</th><th>Result</th><th>Start</th></tr>
+<tr><th class="r">Time</th><th>Step</th><th>Expected</th><th>Result</th></tr>
 {% for s in t.steps %}
-<tr><td style="padding-left:{{ s.depth * 18 }}px">{{ s.text }}</td><td>{{ s.expected }}</td>
-<td>{% if s.verdict != 'passed' %}{{ verdict(s.verdict) }} {% endif %}{{ s.detail }}
-{% if s.log %}<pre>{{ s.log|join('\n') }}</pre>{% endif %}</td>
-<td class="n">{{ '%.3f'|format(s.start) }}</td></tr>
+<tr{% if s.verdict in ('failed', 'error') and s.name not in ('group', 'repeat') %} class="bad"{% endif %}>
+<td class="r num soft">{{ '%.3f'|format(s.start) }} s</td>
+<td style="padding-left:{{ 14 + s.depth * 18 }}px">{% if s.name in ('group', 'repeat') %}<b>{{ s.text }}</b>{% else %}{{ s.text }}{% endif %}</td>
+<td class="soft">{{ s.expected }}</td>
+<td style="width:46%">{% if s.verdict != 'passed' %}{{ verdict(s.verdict) }} {% endif %}{{ s.detail }}
+{% for m in s.measurements if m is curve or m.verdict != 'info' %}
+<div class="meas"><b>{{ m.name }}</b> <span class="num">{{ '%g'|format(m.value) }} {{ m.unit }}</span>
+{% if m|limits %}<span class="soft">limit {{ m|limits }}</span>{% endif %}
+{% if m is curve %}{{ m|curve }}{% endif %}</div>
+{% endfor %}
+{% if s.log %}<pre>{{ s.log|join('\n') }}</pre>{% endif %}</td></tr>
 {% endfor %}
 </table></div>{% endif %}
 {% endmacro %}
-<h1>{{ run.project }}: {{ verdict(run.verdict) }}</h1>
-<div class="soft">Bench {{ run.bench }}{% if run.simulated %} (simulated ECU, not real hardware){% endif %},
-{{ run.started[:19]|replace('T', ' ') }} UTC, {{ '%.1f'|format(run.duration) }} s,
-{{ run.tests_version }}, framework {{ run.framework }}</div>
+
+{% macro evidence(e) %}
+{% if e.supply %}<h3>Supply at the failure</h3><div class="scroll"><table>
+<tr><th>Rail</th><th class="r">Voltage</th><th class="r">Current</th><th style="width:60%"></th></tr>
+{% for s in e.supply %}<tr><td>{{ s.rail }}</td>{% if s.problem %}<td colspan="3">{{ s.problem }}</td>{% else %}
+<td class="r num">{{ '%.2f'|format(s.voltage) }} V</td><td class="r num">{{ '%.3f'|format(s.current) }} A</td><td></td>{% endif %}</tr>{% endfor %}
+</table></div>{% endif %}
+{% if e.trace %}<h3>Last frames on the bus before the failure</h3><div class="scroll"><table class="trace">
+<tr><th class="r">Time</th><th>Direction</th><th>ID</th><th>Message</th><th>Data</th><th>Signals</th></tr>
+{% for f in e.trace %}<tr{% if f.direction == 'from ECU' %} class="ecu"{% endif %}><td class="r num">{{ '%.1f'|format(f.time * 1000) }} ms</td><td>{{ f.direction }}</td>
+<td class="mono">{{ '%03X'|format(f.id) }}</td><td>{{ f.name }}</td><td class="mono">{{ f.data }}</td>
+<td class="soft">{% for name, value in f.signals.items() %}{{ name }} = {{ value }}{% if not loop.last %}, {% endif %}{% endfor %}</td></tr>{% endfor %}
+</table></div>{% endif %}
+{% endmacro %}
+
+{% macro entry(t, place) %}
+<details id="{{ place }}"{% if t.verdict in ('failed', 'error') %} open{% endif %}>
+<summary>{{ verdict(t.verdict) }}<span><code>{{ t.key or t.id }}</code> {{ t.title }}{% if t.attempts and t.attempts > 1 %} <span class="soft">{{ t.attempts }} tries</span>{% endif %}</span>
+<span class="soft num">{% if t.duration %}{{ t.duration|duration }}{% endif %}</span></summary>
+<div class="body">
+{% if t.reason %}<p class="reason {{ t.verdict|replace(' ', '') }}">{{ t.reason }}</p>{% endif %}
+{% for w in t.warnings %}<p class="reason error">Clean up: {{ w }}</p>{% endfor %}
+{% if t.references or t.owner %}<p class="soft">{% if t.references %}Checks {{ t.references|join('; ') }}. {% endif %}{% if t.owner %}Owner: {{ t.owner }}{% endif %}</p>{% endif %}
+{{ steps(t) }}
+{% if t.evidence %}{{ evidence(t.evidence) }}{% endif %}
+</div>
+</details>
+{% endmacro %}
+
+<main>
+<header>{{ verdict(run.verdict) }}<h1>{{ run.project }}{% if run.build.sw_version %} {{ run.build.sw_version }}{% endif %}</h1></header>
 {% if run.problem %}<p class="reason error">{{ run.problem }}</p>{% endif %}
+<dl class="card facts">
+<div><dt>Started</dt><dd>{{ started }}</dd></div>
+<div><dt>Duration</dt><dd>{{ run.duration|duration }}</dd></div>
+<div><dt>Bench</dt><dd>{{ run.bench }}{% if run.simulated %} (simulated ECU, no real hardware){% endif %}</dd></div>
+<div><dt>Tests</dt><dd>{{ run.tests_version or 'Project only' }}</dd></div>
+<div><dt>Framework</dt><dd>{{ run.framework }}</dd></div>
+</dl>
+{% if total %}
+<div class="bar" role="img" aria-label="{% for v in verdicts %}{{ counts[v] }} {{ v }} {% endfor %}">{% for v in verdicts %}<i class="{{ v|replace(' ', '') }}" style="flex:{{ counts[v] }}"></i>{% endfor %}</div>
+<div class="legend">{% for v in verdicts %}<span><i class="{{ v|replace(' ', '') }}"></i><b>{{ counts[v] }}</b> {{ v }}</span>{% endfor %}<span class="soft"><b>{{ total }}</b> in total</span></div>
+{% endif %}
+
+{% if wrong %}
+<h2>What went wrong</h2>
+<div class="card scroll"><table>
+{% for t in wrong %}<tr><td style="width:88px">{{ verdict(t.verdict) }}</td><td><a href="#{{ 't' if t.component else 's' }}-{{ t.key or t.id }}" style="color:var(--accent)"><code>{{ t.key or t.id }}</code></a> {{ t.title }}<div class="soft">{{ t.reason }}</div></td></tr>{% endfor %}
+</table></div>
+{% endif %}
 
 {% if run.stages %}
 <h2>Stages</h2>
-{% for t in run.stages %}
-<details{% if t.verdict in ('failed', 'error') %} open{% endif %}>
-<summary>{{ verdict(t.verdict) }}<span class="title">{{ t.id }}{% if t.attempts > 1 %} <span class="soft">{{ t.attempts }} tries</span>{% endif %}</span>
-<span class="soft">{% if t.duration %}{{ '%.2f'|format(t.duration) }} s{% endif %}</span></summary>
-{% if t.reason %}<p class="reason {{ t.verdict|replace(' ', '') }}">{{ t.reason }}</p>{% endif %}
-{% for w in t.warnings %}<p class="reason error">Clean up: {{ w }}</p>{% endfor %}
-{{ steps(t) }}
-</details>
-{% endfor %}
+{% for t in run.stages %}{{ entry(t, 's-' ~ t.id) }}{% endfor %}
 {% endif %}
 
-{% if components %}
+{% if components|length > 1 %}
 <h2>Components</h2>
-<div class="scroll"><table>
-<tr><th>Component</th>{% for v in run.counts() %}<th>{{ v }}</th>{% endfor %}</tr>
-{% for short, name, counts in components %}
-<tr><td>{{ short }}{% if name != short %} <span class="soft">{{ name }}</span>{% endif %}</td>
-{% for v in run.counts() %}<td>{{ counts.get(v, '') }}</td>{% endfor %}</tr>
+<div class="card scroll"><table>
+<tr><th>Component</th>{% for v in verdicts %}<th class="r">{{ v|capitalize }}</th>{% endfor %}</tr>
+{% for short, name, found in components %}
+<tr><td><a href="#c-{{ short }}" style="color:var(--accent)">{{ name }}</a></td>
+{% for v in verdicts %}<td class="r num">{{ found.get(v, '') }}</td>{% endfor %}</tr>
 {% endfor %}
 </table></div>
 {% endif %}
 
-{% for short, name, counts in components %}
-<h2>{{ name }}</h2>
-{% for t in run.tests if t.component == short %}
-<details{% if t.verdict in ('failed', 'error') %} open{% endif %}>
-<summary>{{ verdict(t.verdict) }}<span class="title">{{ t.id }}{% if t.row %} <b>{{ t.row }}</b>{% endif %}
- {{ t.title }}</span><span class="soft">{% if t.duration %}{{ '%.2f'|format(t.duration) }} s{% endif %}</span></summary>
-{% if t.reason %}<p class="reason {{ t.verdict|replace(' ', '') }}">{{ t.reason }}</p>{% endif %}
-{% for w in t.warnings %}<p class="reason error">Clean up: {{ w }}</p>{% endfor %}
-{{ steps(t) }}
-</details>
-{% endfor %}
+{% for short, name, found in components %}
+<h2 id="c-{{ short }}">{{ name }}</h2>
+{% for t in run.tests if t.component == short %}{{ entry(t, 't-' ~ t.key) }}{% endfor %}
 {% endfor %}
 
-<h2>Bench and build</h2>
-<div class="scroll"><table>
-{% for name, text in run.devices.items() %}<tr><td>{{ name }}</td><td>{{ text }}</td></tr>{% endfor %}
-{% for name, text in run.build.items() %}<tr><td>{{ name }}</td><td>{{ text }}</td></tr>{% endfor %}
+<h2>Bench, build and programs</h2>
+<div class="card scroll"><table>
+{% for title, items in [('Device', run.devices), ('Build', run.build), ('Program', run.environment)] %}
+{% for name, text in items.items() %}<tr><td class="soft" style="width:90px">{% if loop.first %}{{ title }}{% endif %}</td><td style="width:220px">{{ name }}</td><td>{{ text }}</td></tr>{% endfor %}
+{% endfor %}
 </table></div>
+</main>
 </body>
 </html>

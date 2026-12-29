@@ -33,8 +33,8 @@ class _Message(_Bus):
         if name not in databases:
             raise SpecError(f"the project has no bus {name}")
         databases[name].message(self.message)
-        if getattr(self, "signal", None):
-            databases[name].signal(self.message, self.signal)
+        if signal := getattr(self, "signal", None):
+            databases[name].signal(self.message, signal)
 
 
 class _Receives(_Message):
@@ -168,6 +168,9 @@ class CanExpect(_Receives):
             frame = ctx.wait_for_frame(channel, self.message, start, start + self.within)
             if frame is None:
                 raise CheckFailed(f"no {self.message} within {format_duration(self.within)}")
+            took = (frame.seen - start) * 1000
+            since = "power on" if self.since == "power_on" else "the start of the step"
+            ctx.measure(f"{self.message}: time since {since}", took, "ms", high=self.within * 1000)
             return f"after {format_duration(round(frame.seen - start, 3))}"
 
         check = NumberCheck(
@@ -244,8 +247,20 @@ class CanCycle(_Receives):
             f"mean {mean * 1000:.1f} ms, {shortest * 1000:.1f} to {longest * 1000:.1f} ms, "
             f"{len(frames[-1].data)} bytes"
         )
+        begin = frames[0].time
+        gaps = [
+            (b.time - begin, (b.time - a.time) * 1000)
+            for a, b in zip(frames, frames[1:], strict=False)
+        ]
+        cycle, margin = self.cycle * 1000, self.cycle * self.tolerance * 1000
+        name = f"{self.message}: cycle time"
+        ctx.measure(name, mean * 1000, "ms", cycle - margin, cycle + margin, gaps)
+        ctx.measure(f"{name}, longest", longest * 1000, "ms")
         if abs(mean - self.cycle) > self.cycle * self.tolerance:
-            raise CheckFailed(f"{self.message}: {measured}")
+            raise CheckFailed(
+                f"{self.message}: {measured}. Expected a mean of {cycle - margin:g} to "
+                f"{cycle + margin:g} ms"
+            )
         return measured
 
     @classmethod

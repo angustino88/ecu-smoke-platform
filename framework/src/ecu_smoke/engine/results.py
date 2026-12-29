@@ -3,6 +3,8 @@
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
+from ecu_smoke.engine.measure import Measurement
+
 type Verdict = Literal["passed", "failed", "error", "canceled", "not set up", "skipped", "not run"]
 VERDICTS = ["passed", "failed", "error", "canceled", "not set up", "skipped", "not run"]
 
@@ -19,6 +21,7 @@ class StepResult:
     start: float = 0.0  # seconds since the start of the test
     duration: float = 0.0
     log: list[str] = field(default_factory=list)
+    measurements: list[Measurement] = field(default_factory=list)
 
 
 @dataclass
@@ -37,6 +40,14 @@ class TestResult:
     duration: float = 0.0
     steps: list[StepResult] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    references: list[str] = field(default_factory=list)
+    tags: list[str] = field(default_factory=list)
+    owner: str = ""
+    evidence: dict[str, Any] = field(default_factory=dict)  # the bench when the test went wrong
+
+    @property
+    def key(self) -> str:
+        return f"{self.id}[{self.row}]" if self.row else self.id
 
 
 @dataclass
@@ -65,6 +76,7 @@ class RunResult:
     simulated: bool = False
     components: dict[str, str] = field(default_factory=dict)
     devices: dict[str, str] = field(default_factory=dict)
+    environment: dict[str, str] = field(default_factory=dict)  # programs that took part
     duration: float = 0.0
     problem: str = ""  # that ended the whole run
     stages: list[StageResult] = field(default_factory=list)

@@ -23,11 +23,11 @@ def flash(ctx: Context, profile: FlashProfile) -> str:
     project, build = ctx.project, ctx.build
     if profile.route == "trace32":
         arguments = [_fill(a, build) for a in profile.arguments]
-        ctx.bench.debugger.run_script(project.path(profile.script), arguments, profile.timeout)
+        ctx.bench.debugger.run_script(project.path(str(profile.script)), arguments, profile.timeout)
         return f"{profile.script} has ended"
 
     if profile.route == "command":
-        command = project.commands.get(profile.command)
+        command = project.commands.get(str(profile.command))
         if not command:
             raise NotSetUp(f"the project has no command {profile.command}")
         code, output = run_command(
@@ -41,11 +41,11 @@ def flash(ctx: Context, profile: FlashProfile) -> str:
             raise BenchError(f"{profile.command} ended with {code}: {output.strip()[-500:]}")
         return f"exit code {code}"
 
-    host = ctx.bench.remote(profile.host)
+    host = ctx.bench.remote(str(profile.host))
     for local, remote in profile.upload.items():
         file = Path(_fill(local, build))
         host.upload(file if file.is_absolute() else project.path(str(file)), remote)
-    code, output = host.run(_fill(profile.command, build), profile.timeout)
+    code, output = host.run(_fill(str(profile.command), build), profile.timeout)
     ctx.log(output)
     if code:
         raise BenchError(f"{profile.host}: exit code {code}: {output.strip()[-500:]}")

@@ -7,7 +7,7 @@ from pathlib import Path
 import can
 import isotp
 
-from ecu_smoke.can.database import Database
+from ecu_smoke.can.database import Database, decode
 from ecu_smoke.can.protection import PROFILES
 from ecu_smoke.errors import CheckFailed
 from ecu_smoke.simulation.config import EcuConfig, Received
@@ -157,7 +157,7 @@ class SimulatedEcu:
         protection = self.config.network.protection.get(name)
         if len(data) != definition.length:
             return
-        raw = definition.decode(data, decode_choices=False, scaling=False)
+        raw = decode(definition, data, scaling=False)
         if protection and not self.broken("accepts-wrong-checksum"):
             counter, item.counter = item.counter, raw[protection.counter]
             try:
@@ -170,7 +170,7 @@ class SimulatedEcu:
         if raw[config.signal] == config.invalid_raw and not self.broken("ignores-invalid"):
             self.variables[config.variable] = config.substitute
         else:
-            values = definition.decode(data, decode_choices=False)
+            values = decode(definition, data)
             self.variables[config.variable] = values[config.signal]
 
     def _supervise(self, name: str, item: _Input, now: float, elapsed: float) -> None:
@@ -211,7 +211,7 @@ class SimulatedEcu:
                 continue
             definition = self.database.message(name)
             slower = 1.6 if self.broken("slow-cycle") else 1.0
-            self._due[name] = max(due + definition.cycle_time / 1000 * slower, now)
+            self._due[name] = max(due + (definition.cycle_time or 0) / 1000 * slower, now)
             values = self.database.initial(definition)
             for sent in self.config.sent.get(name, []):
                 values[sent.signal] = self.variables[sent.variable]
@@ -270,8 +270,8 @@ class SimulatedEcu:
         for request in self._functional:
             self._answer(request, True)
         self._functional = []
-        while self._stack.available():
-            self._answer(bytes(self._stack.recv()), False)
+        while received := self._stack.recv():
+            self._answer(bytes(received), False)
 
     def _answer(self, request: bytes, functional: bool) -> None:
         def pending() -> None:

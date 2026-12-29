@@ -1,11 +1,12 @@
-"""Test report as one HTML file without any other file, and as JSON."""
+"""Test report as one HTML file: no other file, no script, readable for years."""
 
-import json
+from datetime import datetime
 from pathlib import Path
 
 import jinja2
 
-from ecu_smoke.engine.results import RunResult
+from ecu_smoke.engine.results import VERDICTS, RunResult, StageResult, TestResult
+from ecu_smoke.report.charts import curve, worth_a_curve
 
 _TEMPLATES = jinja2.Environment(
     loader=jinja2.FileSystemLoader(Path(__file__).parent),
@@ -15,18 +16,35 @@ _TEMPLATES = jinja2.Environment(
 )
 
 
+def _limits(m) -> str:
+    low, high, unit = m.low, m.high, f" {m.unit}".rstrip()
+    if low is not None and high is not None:
+        return f"{low:g}{unit}" if low == high else f"{low:g} to {high:g}{unit}"
+    if low is not None:
+        return f"at least {low:g}{unit}"
+    return f"at most {high:g}{unit}" if high is not None else ""
+
+
+def _duration(seconds: float) -> str:
+    if seconds < 1:
+        return f"{seconds * 1000:.0f} ms"
+    return f"{seconds:.1f} s" if seconds < 60 else f"{seconds // 60:.0f} min {seconds % 60:.0f} s"
+
+
+_TEMPLATES.filters |= {"limits": _limits, "duration": _duration, "curve": curve}
+_TEMPLATES.tests["curve"] = worth_a_curve
+
+
 def render(result: RunResult) -> str:
     components = list(dict.fromkeys(t.component for t in result.tests))
+    counts = result.counts()
+    everything: list[StageResult | TestResult] = [*result.stages, *result.tests]
     return _TEMPLATES.get_template("report.html").render(
         run=result,
+        started=f"{datetime.fromisoformat(result.started):%d %b %Y, %H:%M} UTC",
+        counts=counts,
+        total=len(result.tests),
+        verdicts=[v for v in VERDICTS if v in counts],
+        wrong=[t for t in everything if t.verdict in ("failed", "error")],
         components=[(c, result.components.get(c, c), result.counts(c)) for c in components],
     )
-
-
-def write(result: RunResult, folder: Path) -> Path:
-    folder.mkdir(parents=True, exist_ok=True)
-    data = json.dumps(result.as_dict(), indent=1, ensure_ascii=False)
-    (folder / "result.json").write_text(data, encoding="utf-8")
-    report = folder / "report.html"
-    report.write_text(render(result), encoding="utf-8")
-    return report

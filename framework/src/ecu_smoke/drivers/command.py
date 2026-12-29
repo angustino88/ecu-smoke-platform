@@ -38,7 +38,9 @@ def run_command(
         raise BenchError(f"cannot start {arguments[0]}: {error}") from error
 
     output = bytearray()
-    reader = threading.Thread(target=lambda: output.extend(process.stdout.read()), daemon=True)
+    pipe = process.stdout
+    assert pipe is not None  # because of PIPE
+    reader = threading.Thread(target=lambda: output.extend(pipe.read()), daemon=True)
     reader.start()
     end = time.monotonic() + timeout
     while process.poll() is None:

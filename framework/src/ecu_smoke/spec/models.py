@@ -32,6 +32,10 @@ class TestCase(Model):
     objective: str = Field("", description="Why this test exists, for the test specification")
     precondition: str = "The ECU is powered and communicates."
     references: list[str] = Field([], description="Requirements or rules that it checks")
+    owner: str = Field("", description="Person or team that keeps this test up to date")
+    tags: list[Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]*$")]] = Field(
+        [], description="To choose tests: `tag:lamp`"
+    )
     data: dict[str, str] = Field(
         {}, description="Project data that it needs: name and what to fill in"
     )
@@ -209,7 +213,7 @@ class Project(Model):
     uds: UdsConfig | None = None
     values: dict[str, Any] = {}
     lists: dict[str, list[dict[str, Any]] | ListSource] = {}
-    writable: Writable = Writable()
+    writable: Writable = Field(default_factory=lambda: Writable.model_validate({}))
     commands: dict[str, CommandConfig] = {}
     flash: dict[str, FlashProfile] = {}
     skip: dict[str, Annotated[str, Field(min_length=5)]] = Field(

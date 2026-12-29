@@ -121,12 +121,12 @@ class UdsServer:
             return head + bytes([1, len(event.frame)]) + rows
         self._length(request, 2 if kind == 0x0A else 3)
         if kind == 0x0A:
-            rows = [(d, e.status) for d, e in memory.events.items()]
+            found = [(d, e.status) for d, e in memory.events.items()]
         else:
-            rows = memory.with_status(request[2])
+            found = memory.with_status(request[2])
         if kind == 0x01:
-            return b"\x01\xff\x01" + len(rows).to_bytes(2)
-        return bytes([kind, 0xFF]) + b"".join(d.to_bytes(3) + bytes([s]) for d, s in rows)
+            return b"\x01\xff\x01" + len(found).to_bytes(2)
+        return bytes([kind, 0xFF]) + b"".join(d.to_bytes(3) + bytes([s]) for d, s in found)
 
     def _identifier(self, did: int):
         found = self.ecu.config.identifiers.get(did)

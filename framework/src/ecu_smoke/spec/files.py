@@ -156,7 +156,7 @@ def load_tests(
         result.add_folder(folder)
     wanted = project.platform_tests if project else None
     versions = {info.version for info in result.info}
-    if wanted and versions and wanted not in versions:
+    if project and wanted and versions and wanted not in versions:
         raise SpecError(
             f"project {project.project} wants version {wanted} of the tests, "
             f"but the folder has {', '.join(sorted(versions))}"

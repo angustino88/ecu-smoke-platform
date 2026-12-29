@@ -13,7 +13,7 @@ def calculate_key(config: Security | None, folder: Path, seed: bytes, level: int
         raise SpecError("the project has no `security` below `uds`")
     if config.python:
         return _python(config.python, folder, seed, level)
-    return _dll(folder / config.dll, seed, level)
+    return _dll(folder / str(config.dll), seed, level)
 
 
 def _python(place: str, folder: Path, seed: bytes, level: int) -> bytes:
@@ -22,6 +22,8 @@ def _python(place: str, folder: Path, seed: bytes, level: int) -> bytes:
     if not file or not path.is_file():
         raise SpecError(f"security: write file.py:function. There is no file {path}")
     spec = importlib.util.spec_from_file_location(path.stem, path)
+    if not spec or not spec.loader:
+        raise SpecError(f"security: {path} is not a Python file")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     function = getattr(module, name, None)

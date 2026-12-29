@@ -101,13 +101,13 @@ class UdsClient:
                             f"the ECU asked for more time after {data.hex(' ')}, but never answered"
                         )
                     return None
-                answer = bytes(answer)
+                data = bytes(answer)
                 first = now - start if first is None else first
-                if len(answer) == 3 and answer[0] == NEGATIVE and answer[2] == PENDING:
+                if len(data) == 3 and data[0] == NEGATIVE and data[2] == PENDING:
                     pending, asked = pending + 1, now
                     limit = self.config.p2_star + margin
                     continue
-                return Response(answer, first, now - asked, pending)
+                return Response(data, first, now - asked, pending)
 
     def _send_functional(self, data: bytes) -> None:
         if self.config.functional_id is None:

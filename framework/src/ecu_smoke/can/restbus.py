@@ -8,7 +8,7 @@ from typing import Any, Literal
 import can
 from cantools.database.can import Message
 
-from ecu_smoke.can.database import Database
+from ecu_smoke.can.database import Database, decode
 from ecu_smoke.can.protection import PROFILES
 from ecu_smoke.errors import SpecError
 
@@ -142,5 +142,5 @@ class Restbus:
 
 def _break_checksum(database: Database, message: Message, data: bytes) -> bytes:
     name = database.config.protection[message.name].checksum
-    values = message.decode(data, False)
+    values = decode(message, data)
     return message.encode(values | {name: values[name] ^ 0xFF}, strict=False)

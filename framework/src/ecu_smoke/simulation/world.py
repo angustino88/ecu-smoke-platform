@@ -48,9 +48,8 @@ class Simulation:
     `simulated` get the place of a simulated device."""
 
     def __init__(self, config: BenchConfig, devices: dict[str, dict[str, Any]]) -> None:
-        file = (
-            DEMO / "ecu.yaml" if config.simulation == "demo" else config.folder / config.simulation
-        )
+        demo = config.simulation in (None, "demo")
+        file = DEMO / "ecu.yaml" if demo else config.folder / str(config.simulation)
         ecu = load(EcuConfig, file)
         if ecu.bus not in config.buses:
             raise SpecError(f"the simulated ECU needs a bus {ecu.bus} in the bench file")

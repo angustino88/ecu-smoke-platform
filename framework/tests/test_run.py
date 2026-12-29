@@ -8,7 +8,7 @@ import pytest
 from ecu_smoke.bench import Bench
 from ecu_smoke.drivers.command import run_command
 from ecu_smoke.errors import BenchError, SpecError
-from ecu_smoke.report.html import write
+from ecu_smoke.report import write
 
 START = """
   - can.restbus: start

@@ -105,7 +105,7 @@ def test_rows_levels_and_skipped_tests(files):
         ("A-003", "not set up"),
     ]
     assert [p.key for p in files.plan(level="smoke")] == ["A-001[L]", "A-002"]
-    with pytest.raises(SpecError, match="no test or component B"):
+    with pytest.raises(SpecError, match="no test, component or tag B"):
         files.plan(only=["B"])
 
 

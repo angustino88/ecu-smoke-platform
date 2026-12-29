@@ -24,7 +24,9 @@ class IoSet(Step):
     def run(self, ctx: Context):
         device = ctx.bench.io(self.line)
         ctx.undo(f"release {self.line}", lambda: device.set(self.line, False))
-        device.set(self.line, self.active if self.value is None else self.value)
+        value = self.active if self.value is None else self.value
+        assert value is not None  # see _one
+        device.set(self.line, value)
 
     @classmethod
     def text(cls, a):

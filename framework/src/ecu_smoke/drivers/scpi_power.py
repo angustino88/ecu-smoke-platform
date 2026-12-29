@@ -5,6 +5,7 @@ package are in `profiles/`. The bench file can also name an own file.
 """
 
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
@@ -46,7 +47,7 @@ class ScpiPower(PowerSupply):
         own = self.folder / self.config.profile
         file = own if own.is_file() else PROFILES / f"{self.config.profile}.yaml"
         self.profile = load(ScpiProfile, file)
-        self._visa = None
+        self._visa: Any = None  # pyvisa has no types
 
     def connect(self) -> None:
         import pyvisa

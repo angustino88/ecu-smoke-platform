@@ -21,7 +21,9 @@ jobs:
       - run: pip install -e "framework[bench,dev]" -e "agent[dev]"
       - run: ruff check framework agent
       - run: ruff format --check framework agent
-      - run: pytest
+      - run: mypy
+        working-directory: framework
+      - run: pytest --cov -n 2
         working-directory: framework
       - run: pytest
         if: ${{ !cancelled() }} # also when the framework has failed

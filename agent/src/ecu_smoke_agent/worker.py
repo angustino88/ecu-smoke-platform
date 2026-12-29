@@ -18,7 +18,7 @@ from ecu_smoke.bench import Bench
 from ecu_smoke.engine.plan import Planner
 from ecu_smoke.engine.runner import Runner
 from ecu_smoke.errors import Canceled, CheckFailed, SmokeError, SpecError
-from ecu_smoke.report.html import write
+from ecu_smoke.report import write
 from ecu_smoke.spec.files import load_bench, load_project, load_tests
 from ecu_smoke.spec.models import BenchConfig, Pipeline, TestFile
 

@@ -10,8 +10,9 @@ with Bench.open("benches/my-bench.yaml", "projects/bcm/project.yaml") as bench:
 
 import logging
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Self
+from typing import Any, Self
 
 from ecu_smoke.can.channel import CanChannel
 from ecu_smoke.can.database import Database
@@ -97,7 +98,9 @@ class Bench:
 
     def close(self) -> None:
         """Switches the ECU off, then closes all devices. One that fails does not stop the rest."""
-        steps = [lambda bus=bus: bus.restbus.stop() for bus in self.buses.values() if bus.restbus]
+        steps: list[Callable[[], Any]] = [
+            bus.restbus.stop for bus in self.buses.values() if bus.restbus
+        ]
         steps += [self._uds.close] if self._uds else []
         steps += [d.safe_state for d in self.devices.values() if d.kind == "io"]
         steps += [lambda r=r: self._power(r).switch(r.channel, False) for r in self._rails()]
@@ -211,6 +214,24 @@ class Bench:
         rail = self.rail(name)
         supply = self._power(rail)
         return supply.voltage(rail.channel), supply.current(rail.channel)
+
+    def snapshot(self, frames: int = 60) -> dict[str, Any]:
+        """What the bench sees now: supply and the last frames. Nothing is sent to the ECU, so that
+        looking does not change what is there."""
+        moment, supply = time.monotonic(), []
+        for name in self.config.rails:
+            try:
+                voltage, current = self.measure(name)
+                supply.append({"rail": name, "voltage": voltage, "current": current})
+            except SmokeError as error:
+                supply.append({"rail": name, "problem": str(error)})
+        trace = [line for bus in self.buses.values() for line in bus.trace(moment, frames)]
+        uds = self.project.uds
+        names = {uds.request_id: "UDS request", uds.response_id: "UDS answer"} if uds else {}
+        for line in trace:
+            line["name"] = line["name"] or names.get(line["id"], "")
+        trace.sort(key=lambda line: line["time"])
+        return {"supply": supply, "trace": trace[-frames:]}
 
     def reconnect_debugger(self) -> None:
         """After a power cycle, if the bench has a debugger"""

@@ -40,13 +40,16 @@ class _Request(_Uds):
         """The positive answer, or None if the expected refusal came."""
         response = ctx.bench.uds.request(request)
         ctx.log(f"{request.hex(' ').upper()} -> {response or 'no answer'}")
+        if response:
+            name = f"{request[: 3 if request[0] in (0x22, 0x2E, 0x2F) else 2].hex(' ').upper()}"
+            ctx.measure(f"Response time of {name}", response.first * 1000, "ms")
         if self.code is None:
             return positive(response, request)
         expect_code(response, request, self.code)
         return None
 
     def refused(self) -> str:
-        return f"refused with {code_name(self.code)}"
+        return f"refused with {code_name(self.code or 0)}"
 
 
 def expect_code(response: Response | None, request: bytes, code: int) -> None:
@@ -107,7 +110,7 @@ class UdsUnlock(_Request):
         seed = positive(ctx.bench.uds.request(request), request)[1:]
         if not any(seed) and self.key == "correct":
             return "already unlocked"
-        config = ctx.project.uds.security
+        config = ctx.project.uds.security if ctx.project.uds else None
         key = calculate_key(config, ctx.project.folder, seed, self.level)
         if self.key == "wrong":
             key = bytes([key[0] ^ 0xFF]) + key[1:]
@@ -291,11 +294,15 @@ class UdsRaw(_Uds):
             expect_code(response, request, self.code)
         else:
             positive(response, request)
+        assert response is not None  # both lines above see to it
+        if self.code is None:
             if self.starts_with is not None and not response.data.startswith(self.starts_with):
                 raise CheckFailed(f"{shown} was answered with {response}")
         if self.save:
             ctx.saved[self.save] = response.data.hex(" ").upper()
         took = format_duration(round(response.first, 4))
+        limit = self.max_time * 1000 if self.max_time is not None else None
+        ctx.measure(f"Response time of {shown[:8]}", response.first * 1000, "ms", high=limit)
         if self.max_time is not None and response.first > self.max_time:
             raise CheckFailed(f"{shown}: the first answer took {took}")
         extra = f", {response.pending} times pending" if response.pending else ""
