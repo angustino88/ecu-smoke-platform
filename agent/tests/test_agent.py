@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tarfile
 import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import httpx
@@ -271,18 +272,16 @@ def test_proxy_of_the_company(monkeypatch, server, proxy):
 def test_a_local_server_does_not_need_the_proxy(monkeypatch):
     monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")  # nobody is there
     monkeypatch.setenv("NO_PROXY", "")
-    with socket.create_server(("127.0.0.1", 0)) as server:
 
-        def answer() -> None:
-            connection, _ = server.accept()
-            with connection:
-                connection.recv(65536)
-                connection.sendall(
-                    b"HTTP/1.1 200 OK\r\nContent-Length: 15\r\nConnection: close\r\n\r\n"
-                    b'{"bench": "ok"}'
-                )
+    class Local(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"bench": "ok"}')
 
-        threading.Thread(target=answer, daemon=True).start()
-        client = Client(f"http://localhost:{server.getsockname()[1]}")
+    with HTTPServer(("127.0.0.1", 0), Local) as server:
+        threading.Thread(target=server.handle_request, daemon=True).start()
+        client = Client(f"http://localhost:{server.server_port}")
         assert client.register("token", "Windows") == {"bench": "ok"}
         client.close()
