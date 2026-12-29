@@ -10,6 +10,7 @@ from typing import Any
 
 import can
 
+from ecu_smoke.can import load
 from ecu_smoke.can.database import Database, decode
 from ecu_smoke.can.restbus import Restbus
 from ecu_smoke.errors import BenchError, CheckFailed
@@ -38,8 +39,11 @@ class _Monitor(can.Listener):
         self.changed = threading.Condition()
         self.trace: deque[TraceLine] = deque(maxlen=500)
         self.frames: dict[int, deque[Frame]] = defaultdict(lambda: deque(maxlen=2000))
+        self.counted: list[can.Message] | None = None  # while somebody measures the load
 
     def on_message_received(self, msg: can.Message) -> None:
+        if (counted := self.counted) is not None and not msg.is_error_frame:
+            counted.append(msg)
         if msg.is_error_frame or msg.is_remote_frame:
             return
         line = TraceLine(time.monotonic(), msg.is_rx, msg.arbitration_id, bytes(msg.data))
@@ -214,6 +218,24 @@ class CanChannel:
         with self._monitor.changed:
             seen = [f[-1].seen for i, f in self._monitor.frames.items() if i in ids and f]
         return max(seen, default=float("-inf"))
+
+    def start_load(self) -> None:
+        self.check()
+        self._monitor.counted = []
+
+    def end_load(self) -> tuple[float, float]:
+        """Seconds that all frames since `start_load` have needed, and those of the ECU"""
+        messages, self._monitor.counted = self._monitor.counted or [], None
+        rates = self.config.bitrate, self.config.data_bitrate
+        needed = [(load.seconds(m, *rates), m.is_rx) for m in messages]
+        return sum(s for s, _ in needed), sum(s for s, received in needed if received)
+
+    def received_ids(self, since: float) -> dict[int, int]:
+        """IDs that the ECU has sent since this moment, and how often"""
+        self.check()
+        with self._monitor.changed:
+            found = {i: sum(f.seen >= since for f in x) for i, x in self._monitor.frames.items()}
+        return {can_id: number for can_id, number in found.items() if number}
 
     @staticmethod
     def cycle(frames: list[Frame]) -> tuple[float, float, float]:

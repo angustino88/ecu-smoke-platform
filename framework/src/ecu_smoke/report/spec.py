@@ -1,11 +1,20 @@
 """Writes the test specification from the test files, so that the two can never differ."""
 
+import re
+from dataclasses import dataclass
 from typing import Any
 
+from ecu_smoke import __version__
 from ecu_smoke.engine.plan import split_step
 from ecu_smoke.errors import SpecError
+from ecu_smoke.report.html import TEMPLATES
+from ecu_smoke.spec.adjust import Adjusted, adjusted
+from ecu_smoke.spec.explain import used_by
 from ecu_smoke.spec.files import TestSet
-from ecu_smoke.spec.models import TestCase
+from ecu_smoke.spec.links import link
+from ecu_smoke.spec.models import Project, TestCase
+from ecu_smoke.spec.parameters import shown
+from ecu_smoke.spec.usage import uses
 from ecu_smoke.steps import steps
 
 
@@ -35,38 +44,131 @@ def rows(tests: TestSet, raw_steps: Any, prefix: str = "") -> list[tuple[str, st
 
 def _names(text: str) -> str:
     """`${row.dtc}` becomes `row.dtc` in code letters."""
-    import re
-
-    text = re.sub(r"\$\{([^}:]+)(?::[^}]+)?\}", r"`\1`", text)
-    return text.replace("|", "\\|").replace("\n", " ")
+    return re.sub(r"\$\{([^}:]+)(?::[^}]+)?\}", r"`\1`", text).replace("\n", " ")
 
 
-def _one(tests: TestSet, test: TestCase) -> list[str]:
+@dataclass
+class Data:
+    """One value that a test needs"""
+
+    name: str
+    about: str
+    value: str = ""  # of the project, or the default
+    origin: str = ""  # layer that has given it
+
+
+@dataclass
+class Entry:
+    """Everything that the document says about a test"""
+
+    test: TestCase
+    run: str
+    layer: str
+    adjusted: list[str]
+    skip: str
+    data: list[Data]
+    parts: list[tuple[str, list[tuple[str, str, str]]]]
+
+
+def _data(tests: TestSet, test: TestCase, project: Project | None) -> list[Data]:
+    found, need = [], uses(tests, test, before=False)
+    for given in used_by(tests, test, project):
+        entry = Data(given["name"], given["about"], origin=given["origin"])
+        value, kind = given["value"], given["type"]
+        if value is not None:
+            nested = isinstance(value, dict | list) and value and kind != "dtcs"
+            entry.value = "set" if nested else shown(value, kind)
+            entry.value += "" if nested or not given["unit"] else f" {given['unit']}"
+        found.append(entry)
+    for name in need.build:
+        found.append(Data(f"build.{name}", test.data.get(f"build.{name}", "From the build")))
+    if test.for_each:
+        about = test.data.get(test.for_each) or ", ".join(need.fields)
+        found.append(Data(test.for_each, about))
+    return found
+
+
+def describe(tests: TestSet, test: TestCase, project: Project | None = None) -> Entry:
+    changed = adjusted(test, project, tests.team(test.id)) if project else Adjusted(test)
+    test = changed.test
     run = "Smoke and full" if test.level == "smoke" else "Full"
     if test.smoke_if:
         run += f". Rows with `{test.smoke_if}` also run in the smoke test"
+    parts = [("Before", tests.before.get(test.id, []) + test.setup), ("", test.steps)]
+    parts += [("After", test.teardown)]
+    new = tests.replaced.get(test.id)
+    return Entry(
+        test,
+        run,
+        tests.layer.get(test.id, ""),
+        changed.reasons,
+        f"replaced by {new}" if new else changed.skip,
+        _data(tests, test, project),
+        [
+            (
+                title,
+                [(p, _names(a), _names(e)) for p, a, e in rows(tests, raw, f"{title} ".lstrip())],
+            )
+            for title, raw in parts
+        ],
+    )
+
+
+def _groups(tests: TestSet, project: Project | None) -> list[tuple[str, str, list[Entry]]]:
+    """Short name, full name and tests of each component, in the order of the layers"""
+    names = {k: v for info in tests.info for k, v in info.components.items()}
+    found: dict[str, list[TestCase]] = {}
+    for test in tests.tests.values():
+        if project and project.components is not None and test.component in names:
+            if test.component not in project.components:
+                continue
+        found.setdefault(test.component, []).append(test)
+    order = [*(c for c in names if c in found), *(c for c in found if c not in names)]
+    return [
+        (
+            short,
+            names.get(short, short),
+            [describe(tests, t, project) for t in sorted(found[short], key=lambda t: t.id)],
+        )
+        for short in order
+    ]
+
+
+def _markdown(entry: Entry, links: dict[str, str], many: bool) -> list[str]:
+    test = entry.test
     lines = [f"### {test.id}: {test.title}", ""]
     lines += [test.objective, ""] if test.objective else []
-    lines += [f"- **Run:** {run}", f"- **Precondition:** {test.precondition}"]
+    lines += [f"**Does not run:** {entry.skip}", ""] if entry.skip else []
+    lines += [f"- **Run:** {entry.run}", f"- **Precondition:** {test.precondition}"]
+    lines += [f"- **From:** {entry.layer}"] if many else []
+    lines += [f"- **Adjusted by** {reason}" for reason in entry.adjusted]
     if test.for_each:
         lines.append(f"- **Runs for each row of:** `{test.for_each}`")
     if test.references:
-        lines.append(f"- **References:** {'; '.join(test.references)}")
-    if test.data:
-        lines += ["- **Project data:**"]
-        lines += [f"  - `{name}`: {what}" for name, what in test.data.items()]
+        shown = [f"[{r}]({url})" if (url := link(r, links)) else r for r in test.references]
+        lines.append(f"- **References:** {'; '.join(shown)}")
+    lines += ["- **Project data:**"] if entry.data or test.data else []
+    for data in entry.data:
+        if many:
+            value = f" = {data.value} ({data.origin})" if data.value else ""
+            lines.append(f"  - `{data.name}`{value}: {data.about}".rstrip(": "))
+        else:
+            default = f"Default: {data.value}" if data.value else ""
+            about = ". ".join(filter(None, [data.about.rstrip("."), default]))
+            lines.append(f"  - `{data.name}`: {about}".rstrip(": "))
     lines += ["", "| Step | Action | Expected result |", "|---|---|---|"]
-    parts = [("Before", tests.before.get(test.id, []) + test.setup), ("", test.steps)]
-    parts += [("After", test.teardown)]
-    for title, raw in parts:
-        for place, text, expected in rows(tests, raw, f"{title} " if title else ""):
-            lines.append(f"| {place} | {_names(text)} | {_names(expected)} |")
+    for _, steps_of_part in entry.parts:
+        for place, *texts in steps_of_part:
+            cells = " | ".join(text.replace("|", "\\|") for text in texts)
+            lines.append(f"| {place} | {cells} |")
     return [*lines, ""]
 
 
-def specification(tests: TestSet) -> str:
-    names = {k: v for info in tests.info for k, v in info.components.items()}
-    lines = ["# Test specification", ""]
+def specification(tests: TestSet, project: Project | None = None) -> str:
+    """As Markdown. With a project: what really runs there, with its values and changes"""
+    about = f": {project.title or project.project}" if project else ""
+    links = project.reference_links if project else {}
+    lines = [f"# Test specification{about}", ""]
     lines += [f"{info.name}, version {info.version}" for info in tests.info]
     lines += [
         "",
@@ -77,19 +179,26 @@ def specification(tests: TestSet) -> str:
         "| Component | Tests | In the smoke test |",
         "|---|---|---|",
     ]
-    chosen: dict[str, list[TestCase]] = {}
-    for test in tests.tests.values():
-        chosen.setdefault(test.component, []).append(test)
-    order = [*(c for c in names if c in chosen), *(c for c in chosen if c not in names)]
-    for component in order:
-        group = chosen[component]
-        smoke = sum(t.level == "smoke" for t in group)
-        lines.append(f"| {names.get(component, component)} | {len(group)} | {smoke} |")
-    for component in order:
-        lines += ["", f"## {component}: {names.get(component, component)}", ""]
-        for test in sorted(chosen[component], key=lambda t: t.id):
-            lines += _one(tests, test)
+    groups = _groups(tests, project)
+    for _, name, entries in groups:
+        smoke = sum(e.test.level == "smoke" for e in entries)
+        lines.append(f"| {name} | {len(entries)} | {smoke} |")
+    for short, name, entries in groups:
+        lines += ["", f"## {short}: {name}", ""]
+        for entry in entries:
+            lines += _markdown(entry, links, project is not None)
     return "\n".join(lines).rstrip() + "\n"
+
+
+def document(tests: TestSet, project: Project | None = None) -> str:
+    """The same as one HTML file, to print or to give to somebody"""
+    return TEMPLATES.get_template("spec.html").render(
+        project=project,
+        layers=tests.layers,
+        groups=_groups(tests, project),
+        links=project.reference_links if project else {},
+        version=__version__,
+    )
 
 
 def step_reference() -> str:

@@ -109,6 +109,7 @@ type Defect = Literal[
     "ignores-conditions", "no-ageing", "no-displacement", "no-session-timeout",
     "write-without-security", "keeps-security", "answers-functional", "high-current",
     "resets", "stuck-output", "wrong-identifier-length", "no-lock-time", "ignores-invalid",
+    "weak-at-low-voltage", "hangs-after-slow-drop", "floods-bus", "sends-unknown", "high-load",
 ]  # fmt: skip
 """What can be broken on purpose, to see whether the tests find it"""
 

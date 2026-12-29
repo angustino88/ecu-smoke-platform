@@ -58,9 +58,17 @@ def _parser() -> argparse.ArgumentParser:
     pipeline.add_argument("--build", action="append", default=[], metavar="NAME=VALUE")
     pipeline.add_argument("--set", action="append", default=[], metavar="VARIABLE=VALUE")
     add("validate", "Checks all files without a bench", "tests", "project", "bench", "choice")
+    explain = add(
+        "explain", "Shows where each value and each change comes from", "tests", "project", "bench"
+    )
+    explain.add_argument("names", nargs="*", help="values, lists or test IDs. Empty: everything")
     spec = add("spec", "Writes the test specification", "tests")
-    spec.add_argument("-p", "--project", type=Path, help="also the tests of this project")
-    spec.add_argument("-o", "--output", type=Path)
+    spec.add_argument("-p", "--project", type=Path, help="what really runs in this project")
+    spec.add_argument("-o", "--output", type=Path, help="file.md, or file.html to print or send")
+    new = add("new", "Writes the first files of a project or of a layer", "tests")
+    new.add_argument("kind", choices=["project", "layer"])
+    new.add_argument("folder", type=Path, help="new folder. Its name is the name")
+    new.add_argument("--layer", type=Path, action="append", default=[], help="of the new project")
     add("check", "Asks every device of a bench who it is", "project", "bench", "run")
     add("scan", "Lists what is connected to this PC, with the settings for a bench file")
     e2e = add("e2e", "Lists the E2E profiles, or checks the protection of a project with frames")
@@ -99,9 +107,9 @@ def _files(args):
     from ecu_smoke.engine.plan import Planner
     from ecu_smoke.spec.files import load_bench, load_project, load_tests
 
-    project = load_project(args.project)
-    bench = load_bench(args.bench) if args.bench else None
-    tests = load_tests(args.tests, project)
+    project = load_project(args.project, folders=args.tests)
+    bench = load_bench(args.bench) if getattr(args, "bench", None) else None
+    tests = load_tests(project)
     build = _pairs(getattr(args, "build", []))
     return project, bench, tests, build, Planner(tests, project, build)
 
@@ -121,7 +129,11 @@ def _print_problems(planned) -> int:
 
 
 def _validate(args) -> int:
-    *_, planned = _load(args)
+    from ecu_smoke.spec.usage import hints
+
+    project, _, tests, _, planned = _load(args)
+    for hint in hints(tests, project):
+        print(f"{'hint':11} {hint}")
     invalid = _print_problems(planned)
     ready = sum(item.status == "ready" for item in planned)
     print(f"{ready} of {len(planned)} are ready to run, {invalid} are invalid")
@@ -260,12 +272,42 @@ def _pipeline(args) -> int:
     return 0 if result.verdict == "passed" else 1
 
 
+def _explain(args) -> int:
+    from ecu_smoke.report import explain
+
+    _, bench, *_, planner = _files(args)
+    names = args.names
+    print(explain.some(planner, names, bench) if names else explain.everything(planner), end="")
+    return 0
+
+
+def _new(args) -> int:
+    from ecu_smoke.spec import starter
+    from ecu_smoke.spec.files import load_tests
+
+    folder: Path = args.folder
+    if folder.exists():
+        raise SmokeError(f"{folder} is already there")
+    if args.kind == "layer":
+        files = starter.layer(folder.name)
+    else:
+        tests = load_tests([*args.tests, *args.layer])
+        text = starter.project(folder.name, folder.resolve(), tests, len(args.tests))
+        files = {"project.yaml": text}
+    folder.mkdir(parents=True)
+    for name, text in files.items():
+        (folder / name).write_text(text, encoding="utf-8")
+        print(folder / name)
+    return 0
+
+
 def _spec(args) -> int:
-    from ecu_smoke.report.spec import specification
+    from ecu_smoke.report.spec import document, specification
     from ecu_smoke.spec.files import load_project, load_tests
 
-    project = load_project(args.project) if args.project else None
-    _write(specification(load_tests(args.tests, project)), args.output)
+    project = load_project(args.project, folders=args.tests) if args.project else None
+    write = document if args.output and args.output.suffix == ".html" else specification
+    _write(write(load_tests(project or args.tests), project), args.output)
     return 0
 
 

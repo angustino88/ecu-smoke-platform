@@ -26,7 +26,7 @@ def protector(profile, length=8, signals=(), own=None, folder=None, **config):
     message = Message(0x123, "Msg", length, list(signals))
     config = Protection.model_validate({"profile": profile, **config})
     own = {k: OwnProfile.model_validate(v) for k, v in (own or {}).items()}
-    return Protector(message, config, own, *([folder] if folder else []))
+    return Protector(message, config, own, *([folder.joinpath] if folder else []))
 
 
 # ---- CRC

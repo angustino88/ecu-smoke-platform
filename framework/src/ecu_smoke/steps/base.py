@@ -32,7 +32,7 @@ from ecu_smoke.spec.types import Duration
 if TYPE_CHECKING:
     from ecu_smoke.can.database import Database
     from ecu_smoke.engine.context import Context
-    from ecu_smoke.spec.models import Project
+    from ecu_smoke.spec.models import BenchConfig, Project
 
 REGISTRY: dict[str, type[Step]] = {}
 
@@ -49,6 +49,10 @@ class Step(BaseModel):
 
     def check(self, project: Project, databases: dict[str, Database]) -> None:
         """Raises SpecError for what can be seen before the run"""
+
+    def missing(self, bench: BenchConfig) -> str:
+        """Why this bench cannot do it, for what `needs` cannot say. Empty: it can"""
+        return ""
 
     def run(self, ctx: Context) -> str | None:
         """Raises CheckFailed or BenchError. The returned text says what was measured."""

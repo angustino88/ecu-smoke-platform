@@ -5,6 +5,8 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from typing import Any
 
+from ecu_smoke.spec.adjust import adjusted
+from ecu_smoke.spec.links import link
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -45,6 +47,8 @@ def store(s: Session, run: Run, tests: list[dict[str, Any]]) -> None:
             test=data["id"],
             **{k: data[k] for k in ("row", "component", "title", "verdict", "reason")},
             duration=data["duration"],
+            layer=data.get("layer", ""),  # an older bench PC does not send these two
+            owner=data.get("owner", ""),
             signature=signature(data["reason"]) if data["verdict"] in BAD else "",
         )
         s.add(test)
@@ -110,6 +114,8 @@ def of_run(s: Session, run: Run, against: Run | None) -> dict[str, Any]:
                 "verdict": t.verdict,
                 "reason": t.reason,
                 "duration": t.duration,
+                "layer": t.layer,
+                "owner": t.owner,
                 "before": then[key].verdict if key in then else None,
                 "duration_before": then[key].duration if key in then else None,
                 "change": change(then[key].verdict if key in then else None, t.verdict),
@@ -307,6 +313,12 @@ def overview(s: Session, project: str, days: int) -> dict[str, Any]:
     open_ones = select(func.count(RunTest.id)).where(
         RunTest.run_id.in_(builds), RunTest.verdict.in_(BAD), RunTest.cause.is_(None)
     )
+    teams = (
+        select(RunTest.owner, func.count(), func.count().filter(RunTest.cause.is_(None)))
+        .where(RunTest.run_id.in_(builds), RunTest.verdict.in_(BAD))
+        .group_by(RunTest.owner)
+        .order_by(func.count().desc(), RunTest.owner)
+    )
     causes = (
         select(RunTest.cause, func.count())
         .where(RunTest.run_id.in_(builds), RunTest.verdict.in_(BAD))
@@ -335,6 +347,10 @@ def overview(s: Session, project: str, days: int) -> dict[str, Any]:
         "duration": sum(times) / len(times) if times else None,
         "open": s.scalar(open_ones),
         "causes": {cause or "open": number for cause, number in s.execute(causes)},
+        "teams": [
+            {"name": owner, "failures": bad, "open": unclear}
+            for owner, bad, unclear in s.execute(teams)
+        ],
         "failing": most("failures"),
         "unstable": most("changes"),
         "slow": most("duration"),
@@ -384,11 +400,16 @@ def coverage(s: Session, project: str) -> dict[str, Any]:
             "verdict": next((v for v in order if v in rows), None),
             "run": run_id,
         }
-        for reference in test.references:
+        found = adjusted(test, planner.project).test.references
+        for reference in found:
             references.setdefault(reference, []).append(entry)
-        if not test.references:
+        if not found:
             without.append(entry)
+    links = planner.project.reference_links
     return {
-        "references": [{"name": name, "tests": references[name]} for name in sorted(references)],
+        "references": [
+            {"name": name, "link": link(name, links), "tests": references[name]}
+            for name in sorted(references)
+        ],
         "without": without,
     }

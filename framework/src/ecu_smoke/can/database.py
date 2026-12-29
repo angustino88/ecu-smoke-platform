@@ -8,6 +8,7 @@ from cantools.database.can import Message
 
 from ecu_smoke.can.protection import Error, Protector
 from ecu_smoke.errors import CheckFailed, NotSetUp, SpecError
+from ecu_smoke.spec.functions import Find
 from ecu_smoke.spec.models import OwnProfile, Project, ProjectBus
 
 
@@ -22,9 +23,9 @@ class Database:
         config: ProjectBus,
         path: Path,
         profiles: dict[str, OwnProfile] | None = None,
-        folder: Path = Path("."),
+        find: Find = Path,
     ) -> None:
-        """`profiles` are the protections of the project itself, and `folder` has their files."""
+        """`profiles` are the protections of the project itself, and `find` knows their files."""
         self.config = config
         try:
             found = cantools.database.load_file(str(path))
@@ -39,7 +40,7 @@ class Database:
             names = ", ".join(node.name for node in self._database.nodes)
             raise SpecError(f"{path}: there is no node {config.node}. It has: {names}")
         self.protection = {
-            name: Protector(self.message(name), protection, profiles, folder)
+            name: Protector(self.message(name), protection, profiles, find)
             for name, protection in config.protection.items()
         }
 
@@ -113,6 +114,6 @@ class Database:
 
 def load_databases(project: Project) -> dict[str, Database]:
     return {
-        name: Database(bus, project.path(bus.database), project.e2e_profiles, project.folder)
+        name: Database(bus, project.path(bus.database), project.e2e_profiles, project.path)
         for name, bus in project.buses.items()
     }

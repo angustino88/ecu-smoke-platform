@@ -38,6 +38,15 @@ PROJECT = {
     "uds": {"bus": "body", "request_id": 0x7A0, "response_id": 0x7A8},
     "values": {"start": "800ms"},
     "writable": {"variables": ["Test_*"]},
+    "layers": ["../../customers/oem-a"],
+}
+CUSTOMER = {
+    "set.yaml": "{name: OEM A, version: 2.0.0, team: Team OEM A, needs: {platform: '>=1,<2'}}",
+    "defaults.yaml": """
+values: {start: 900ms, pause: 2ms}
+references: {BASE-001: [CB-1]}
+reference_links: {CB-*: "https://alm.example.com/*"}
+""",
 }
 BENCH = {
     "bench": "sim",
@@ -58,11 +67,13 @@ BENCH = {
     },
 }
 TESTS = """
+parameters:
+  start: {type: time, about: Longest time from power on, max: 5}
+  pause: {type: time, default: 1ms}
 tests:
   - id: BASE-001
     title: The ECU starts
     level: smoke
-    data: {start: Longest time from power on}
     steps:
       - can.restbus: start
       - power.cycle:
@@ -74,11 +85,19 @@ tests:
 @pytest.fixture(scope="session", autouse=True)
 def repository():
     root = Path(DATA, "repository")
-    for folder in ("platform", "projects/demo", "projects/broken", "benches"):
+    for folder in (
+        "platform",
+        "customers/oem-a",
+        "projects/demo",
+        "projects/broken",
+        "benches",
+    ):
         (root / folder).mkdir(parents=True)
     (root / "platform/set.yaml").write_text(
-        "name: P\nversion: 1.0.0\ncomponents: {BASE: Base}\ngate: BASE\n"
+        "name: P\nversion: 1.0.0\nteam: Base team\ncomponents: {BASE: Base}\ngate: BASE\n"
     )
+    for name, text in CUSTOMER.items():
+        (root / "customers/oem-a" / name).write_text(text)
     (root / "platform/base.yaml").write_text(TESTS)
     (root / "projects/demo/project.yaml").write_text(yaml.safe_dump(PROJECT))
     shutil.copy(DEMO / "demo.dbc", root / "projects/demo/demo.dbc")

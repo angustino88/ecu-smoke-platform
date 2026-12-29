@@ -111,7 +111,7 @@ class UdsUnlock(_Request):
         if not any(seed) and self.key == "correct":
             return "already unlocked"
         config = ctx.project.uds.security if ctx.project.uds else None
-        key = calculate_key(config, ctx.project.folder, seed, self.level)
+        key = calculate_key(config, ctx.project.path, seed, self.level)
         if self.key == "wrong":
             key = bytes([key[0] ^ 0xFF]) + key[1:]
         self.ask(ctx, bytes([0x27, self.level + 1]) + key)

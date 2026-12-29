@@ -103,8 +103,7 @@ class Simulation:
         def update() -> None:
             for channel in set_to:
                 if self._rails.get((device, channel)) == self.ecu.config.wiring.supply_rail:
-                    with self.ecu.lock:
-                        self.ecu.voltage = set_to[channel] if on[channel] else 0.0
+                    self.ecu.supply(set_to[channel] if on[channel] else 0.0)
 
         def answer(command: str) -> str | None:
             if command == "*IDN?":

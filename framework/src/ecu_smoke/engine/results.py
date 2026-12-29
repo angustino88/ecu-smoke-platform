@@ -42,7 +42,9 @@ class TestResult:
     warnings: list[str] = field(default_factory=list)
     references: list[str] = field(default_factory=list)
     tags: list[str] = field(default_factory=list)
-    owner: str = ""
+    owner: str = ""  # who looks first: of the test, or else the team of its layer
+    layer: str = ""
+    adjusted: list[str] = field(default_factory=list)  # what differs from the layer, and why
     evidence: dict[str, Any] = field(default_factory=dict)  # the bench when the test went wrong
 
     @property
@@ -75,6 +77,8 @@ class RunResult:
     framework: str = ""
     simulated: bool = False
     components: dict[str, str] = field(default_factory=dict)
+    layers: list[dict[str, str]] = field(default_factory=list)  # key, name, version, team
+    links: dict[str, str] = field(default_factory=dict)  # of references, see `spec/links.py`
     devices: dict[str, str] = field(default_factory=dict)
     environment: dict[str, str] = field(default_factory=dict)  # programs that took part
     duration: float = 0.0
@@ -86,6 +90,14 @@ class RunResult:
         chosen = [t for t in self.tests if component in (None, t.component)]
         found = {v: sum(t.verdict == v for t in chosen) for v in VERDICTS}
         return {verdict: number for verdict, number in found.items() if number}
+
+    def to_look_at(self) -> dict[str, list[TestResult]]:
+        """The failed tests of each owner, those with the most first"""
+        found: dict[str, list[TestResult]] = {}
+        for test in self.tests:
+            if test.verdict in ("failed", "error"):
+                found.setdefault(test.owner, []).append(test)
+        return dict(sorted(found.items(), key=lambda item: -len(item[1])))
 
     @property
     def verdict(self) -> str:

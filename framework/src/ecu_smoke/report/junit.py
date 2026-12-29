@@ -22,6 +22,8 @@ def _case(suite: ET.Element, result: TestResult | StageResult, group: str, name:
         pairs = [("requirement", r) for r in result.references]
         pairs += [("tag", t) for t in result.tags]
         pairs += [("owner", result.owner)] if result.owner else []
+        pairs += [("layer", result.layer)] if result.layer else []
+        pairs += [("adjusted", text) for text in result.adjusted]
         pairs += [
             (f"measured: {m.name}", f"{m.value:g} {m.unit}".rstrip())
             for step in result.steps

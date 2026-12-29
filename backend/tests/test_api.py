@@ -46,7 +46,7 @@ def test_tests_of_the_platform_and_own_ones(tester):
     path = "/projects/demo/tests/BCM-LAMP-001"
     saved = tester.call("PUT", path, content=test)
     assert (saved["version"], saved["results"][0]["status"]) == (1, "ready")
-    listed = {t["id"]: t["origin"] for t in tester.get("/projects/demo/tests")}
+    listed = {t["id"]: t["layer"] for t in tester.get("/projects/demo/tests")}
     assert listed == {"BASE-001": "platform", "BCM-LAMP-001": "web"}
 
     tester.call("PUT", path, 409, content=test)  # a new one with the same ID
@@ -87,17 +87,60 @@ def test_wrong_tests_are_not_saved(tester, name, steps, status, reason):
 
 def test_project_data(tester):
     data = tester.get("/projects/demo/data")
-    assert data["content"]["values"] == {"start": "800ms"}
-    assert data["needed"][0] == {
-        "name": "start",
-        "about": "Longest time from power on",
-        "tests": ["BASE-001"],
-    }
-    content = data["content"] | {"values": {}}
-    saved = tester.call("PUT", "/projects/demo/data", content=content)
+    assert data["content"]["values"] == {"start": "800ms"}, "only what the project says itself"
+    assert [layer["key"] for layer in data["layers"]] == ["platform", "oem-a", "project"]
+    start, pause = data["values"]
+    assert (start["type"], start["about"], start["max"]) == (
+        "time",
+        "Longest time from power on",
+        5,
+    )
+    assert (start["value"], start["origin"], start["tests"]) == ("800ms", "project", ["BASE-001"])
+    assert [said["from"] for said in start["said"]] == ["oem-a", "project"]
+    assert (pause["value"], pause["default"], pause["origin"]) == ("2ms", "1ms", "oem-a")
+    assert data["hints"] == []
+
+    saved = tester.call("PUT", "/projects/demo/data", content=data["content"] | {"values": {}})
+    assert saved["results"][0]["status"] == "ready", "the value of the customer counts now"
+    data = tester.get("/projects/demo/data")
+    assert data["values"][0]["origin"] == "oem-a"
+    content = data["content"] | {"values": {"start": None}}
+    saved = tester.call("PUT", "/projects/demo/data", content=content, version=1)
     assert "start is missing" in saved["results"][0]["reason"]
-    answer = tester.call("PUT", "/projects/demo/data", 422, content={"commands": {}}, version=1)
-    assert "only be changed in the file" in answer["detail"]
+    for content, text in (
+        ({"commands": {}}, "only be changed in the file"),
+        ({"values": {"start": 800}}, "values.start: 800 is not a time"),
+        ({"values": {"start": "9s"}}, "values.start: 9s is more than 5 s"),
+        ({"adjust": {"BASE-009": {"reason": "Not there"}}}, "there is no test BASE-009"),
+    ):
+        answer = tester.call("PUT", "/projects/demo/data", 422, content=content, version=2)
+        assert text in answer["detail"]
+
+
+def test_a_shared_test_is_adjusted_for_this_project(tester):
+    content = tester.get("/projects/demo/data")["content"]
+    change = {"reason": "This ECU starts slowly", "level": "full", "values": {"start": "2s"}}
+    content["adjust"]["BASE-001"] = change
+    tester.call("PUT", "/projects/demo/data", content=content)
+    found = tester.get("/projects/demo/tests/BASE-001")
+    assert (found["layer"], found["team"]) == ("platform", "Base team")
+    assert found["own"] == {"adjust": change, "skip": None, "references": None}
+    assert found["adjusted"] == ["web: This ECU starts slowly"]
+    assert (found["values"][0]["value"], found["values"][0]["origin"]) == ("2s", "web")
+    assert found["links"] == {"CB-1": "https://alm.example.com/1"}
+    [listed] = tester.get("/projects/demo/tests")
+    assert (listed["level"], listed["owner"]) == ("full", "Base team")
+    page = tester.http.get("/api/v1/projects/demo/specification")
+    assert "This ECU starts slowly" in page.text
+    assert "sandbox" in page.headers["content-security-policy"]
+
+
+def test_the_layers_of_a_project_are_listed(viewer):
+    [project] = viewer.get("/projects")["projects"]
+    assert [(x["name"], x["version"], x["team"]) for x in project["layers"]] == [
+        ("P", "1.0.0", "Base team"),
+        ("OEM A", "2.0.0", "Team OEM A"),
+    ]
 
 
 def test_builds(tester, viewer):

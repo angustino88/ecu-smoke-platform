@@ -7,8 +7,9 @@ import jinja2
 
 from ecu_smoke.engine.results import VERDICTS, RunResult, StageResult, TestResult
 from ecu_smoke.report.charts import curve, worth_a_curve
+from ecu_smoke.spec.links import link
 
-_TEMPLATES = jinja2.Environment(
+TEMPLATES = jinja2.Environment(
     loader=jinja2.FileSystemLoader(Path(__file__).parent),
     autoescape=True,
     trim_blocks=True,
@@ -31,15 +32,15 @@ def _duration(seconds: float) -> str:
     return f"{seconds:.1f} s" if seconds < 60 else f"{seconds // 60:.0f} min {seconds % 60:.0f} s"
 
 
-_TEMPLATES.filters |= {"limits": _limits, "duration": _duration, "curve": curve}
-_TEMPLATES.tests["curve"] = worth_a_curve
+TEMPLATES.filters |= {"limits": _limits, "duration": _duration, "curve": curve, "link": link}
+TEMPLATES.tests["curve"] = worth_a_curve
 
 
 def render(result: RunResult) -> str:
     components = list(dict.fromkeys(t.component for t in result.tests))
     counts = result.counts()
     everything: list[StageResult | TestResult] = [*result.stages, *result.tests]
-    return _TEMPLATES.get_template("report.html").render(
+    return TEMPLATES.get_template("report.html").render(
         run=result,
         started=f"{datetime.fromisoformat(result.started):%d %b %Y, %H:%M} UTC",
         counts=counts,

@@ -29,8 +29,9 @@ class _Input:
 class SimulatedEcu:
     def __init__(self, config: EcuConfig, folder: Path, channel: str) -> None:
         self.config = config
+        find = folder.joinpath
         self.database = Database(
-            config.network, folder / config.network.database, config.e2e_profiles, folder
+            config.network, find(config.network.database), config.e2e_profiles, find
         )
         self.defects: set[str] = set()
         self.memory = FaultMemory(config.monitors, config.memory_size, self.defects)
@@ -47,13 +48,30 @@ class SimulatedEcu:
         self.sending = True
         self.server = UdsServer(self)
         self._end = threading.Event()
+        self._hangs = False
 
     def broken(self, defect: str) -> bool:
         return defect in self.defects
 
+    def supply(self, voltage: float) -> None:
+        """What the supply gives. An ECU that hangs after a slow drop starts again only after a
+        quick switch-off."""
+        with self.lock:
+            before, self.voltage = self.voltage, voltage
+            if 0 < voltage < RUNS_FROM:
+                self._hangs = self.broken("hangs-after-slow-drop")
+            elif voltage == 0 and before >= RUNS_FROM:
+                self._hangs = False
+
+    @property
+    def runs_from(self) -> float:
+        if self._hangs:
+            return float("inf")
+        return 9.5 if self.broken("weak-at-low-voltage") else RUNS_FROM
+
     @property
     def current(self) -> float:
-        if self.voltage < RUNS_FROM:
+        if self.voltage < self.runs_from:
             return 0.0
         if self.asleep:
             return self.config.sleep_current
@@ -103,7 +121,7 @@ class SimulatedEcu:
         while not self._end.is_set():
             now = time.monotonic()
             with self.lock:
-                if self.voltage < RUNS_FROM:
+                if self.voltage < self.runs_from:
                     self.running = False
                     self._forget_messages()
                 elif not self.running:
@@ -226,7 +244,10 @@ class SimulatedEcu:
                 counter = self._counters[name] = protection.next(self._counters.get(name))
                 error: Error | None = "checksum" if self.broken("wrong-checksum") else None
                 data = protection.protect(data, counter, error)
-            self._transmit(definition.frame_id, data, definition.is_fd)
+            for _ in range(20 if self.broken("floods-bus") else 1):
+                self._transmit(definition.frame_id, data, definition.is_fd)
+            if self.broken("sends-unknown"):
+                self._transmit(0x6F0, b"\x00")
 
     def _transmit(self, can_id: int, data: bytes, fd: bool = False) -> None:
         self._bus.send(
@@ -255,6 +276,8 @@ class SimulatedEcu:
             )
             if monitor.reaction and not self.broken("no-reaction"):
                 self.variables[monitor.reaction] = self.memory.events[monitor.dtc].status & 1
+        if self.broken("high-load"):
+            self.variables["Cpu_Load"] = 97
         if self.broken("resets"):
             self.variables["Reset_Counter"] = self.variables.get("Reset_Counter", 0) + 1
 

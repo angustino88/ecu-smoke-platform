@@ -152,6 +152,11 @@ class Runner:
             simulated=self.bench.simulation is not None,
             environment=environment(),
             components={k: v for i in self.tests.info for k, v in i.components.items()},
+            layers=[
+                {"key": x.key, "name": x.info.name, "version": x.info.version, "team": x.info.team}
+                for x in self.tests.layers
+            ],
+            links=self.bench.project.reference_links,
         )
         start = time.monotonic()
         try:
@@ -220,7 +225,7 @@ class Runner:
                 item.test.id, item.row, item.test.title, item.test.component, item.test.level, stage
             )
             test.references, test.tags = item.test.references, item.test.tags
-            test.owner = item.test.owner
+            test.owner, test.layer, test.adjusted = item.test.owner, item.layer, item.adjusted
             tests.append(test)
             result.tests.append(test)
             if item.status != "ready":

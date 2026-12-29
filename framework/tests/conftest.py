@@ -74,12 +74,8 @@ class Files:
     def load(self):
         (self.folder / "project.yaml").write_text(yaml.safe_dump(self.project_data))
         (self.folder / "bench.yaml").write_text(yaml.safe_dump(self.bench_data))
-        project = load_project(self.folder / "project.yaml")
-        return (
-            project,
-            load_bench(self.folder / "bench.yaml"),
-            load_tests([self.folder / "suite"], project),
-        )
+        project = load_project(self.folder / "project.yaml", folders=[self.folder / "suite"])
+        return project, load_bench(self.folder / "bench.yaml"), load_tests(project)
 
     def plan(self, **options):
         project, bench, tests = self.load()

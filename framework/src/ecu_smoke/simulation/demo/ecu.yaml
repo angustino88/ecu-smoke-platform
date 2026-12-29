@@ -20,6 +20,8 @@ variables:
   Door_State: 1
   Low_Beam: 0
   Reset_Counter: 0
+  Cpu_Load: 41
+  Stack_Free: 512
   Test_Motor_Current: 2
   Test_Lamp_Left: 1
   Test_Lamp_Right: 1
@@ -38,6 +40,7 @@ sent:
 
 identifiers:
   0xF195: {text: 1.4.2}
+  0xF187: {text: DEMO-0016-7}        # part number, the last digit is a check digit
   0xF190: {text: WDEMO000000000001, writable: true, level: 1}
   0x0110: {data: 00 10, writable: true, level: 1}
   0x0101: {variable: Test_Motor_Current}
