@@ -107,6 +107,17 @@ def test_a_bench_that_does_not_answer_is_an_error_of_the_bench(files):
     assert "dp832" in result.problem
 
 
+def test_a_plain_exception_of_the_visa_library_names_the_device(files, monkeypatch):
+    def fail(*_, **__):
+        raise Exception("could not connect: -1073807339")
+
+    monkeypatch.setattr("pyvisa.ResourceManager.open_resource", fail)
+    files.tests("tests: [{id: A-001, title: t, steps: [{wait: 1ms}]}]")
+    result = files.run()
+    assert (result.verdict, result.tests[0].verdict) == ("error", "not run")
+    assert "dp832" in result.problem
+
+
 def test_a_dead_can_interface_does_not_blame_the_ecu(files):
     _suite(files, "  - can.expect: {message: BodyStatus, within: 1s}\n")
     project, config, _ = files.load()

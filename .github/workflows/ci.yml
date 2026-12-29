@@ -24,6 +24,7 @@ jobs:
       - run: pytest
         working-directory: framework
       - run: pytest
+        if: ${{ !cancelled() }} # also when the framework has failed
         working-directory: agent
       - name: docs/steps.md is up to date
         if: runner.os == 'Linux'

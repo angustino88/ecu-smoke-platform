@@ -61,7 +61,7 @@ class ScpiPower(PowerSupply):
             )
             if self.config.baud:
                 self._visa.baud_rate = self.config.baud
-        except self._failure as error:
+        except Exception as error:  # pyvisa-py raises a plain Exception, above all on Windows
             raise BenchError(f"{self.name} does not answer at {self.config.address}") from error
         found = self.identify()
         if not found.startswith(self.profile.identity):
