@@ -1,14 +1,14 @@
-import { CalendarClock, CircuitBoard, Clock } from 'lucide-react'
+import { CalendarClock, CircuitBoard, Clock, X } from 'lucide-react'
 import type { Activity, Bench, Past } from '../api'
 import { useActivity, useApp, useBenches } from '../data'
 import { GROUPS, RunProgress, showBench } from '../pages/BenchesPage'
 import { whyWaiting } from '../pages/live'
-import { benchLine, groupOf, mostActive, progress } from '../pages/logic'
+import { benchLine, failedInARow, groupOf, mostActive, progress } from '../pages/logic'
 import { benchPath, runPath } from '../router'
-import { Time, Tip, TONE, useNow } from '../ui'
+import { StateIcon, Time, Tip, useNow } from '../ui'
 
 const MOST = 6
-const stateOf = (r: Past) => (r.state === 'finished' ? r.verdict ?? 'error' : r.state)
+const TROUBLE = 3 // so many failures in a row can come from the bench itself
 
 /** The state of the benches is always in view, because everything waits for them */
 export function Lab({ here }: { here: boolean }) {
@@ -31,13 +31,13 @@ function Line({ bench, now, activity }: { bench: Bench; now: number; activity?: 
   const { user } = useApp()
   const { group, short, text } = benchLine(bench, now, user.name)
   const past = activity?.benches[bench.name] ?? []
-  const open = group === 'busy' && bench.run
+  const open = group === 'busy' && bench.run, failed = failedInARow(past)
   return <Tip side="right" card text={<About bench={bench} text={text} past={past} waiting={activity?.waiting.filter((r) => r.bench_wanted === bench.name).length ?? 0} />}>
     <a className={`bench-line ${group}`} href={open ? runPath(open.id) : benchPath(bench.name)} onClick={() => { if (!open) showBench(bench.name) }}>
       <Mark bench={bench} now={now} taken={Boolean(bench.booked_by && bench.booked_by !== user.name)} />
       <span className="word">{bench.name}<small className="long">{text}</small></span>
       <small className="short word">{short}</small>
-      <span className="cells-strip" aria-hidden>{past.slice(-5).map((r) => <i key={r.id} className={TONE[stateOf(r)]} />)}</span>
+      {failed >= TROUBLE && <span className="trouble" role="img" aria-label={`The last ${failed} runs failed`}><X />{failed}</span>}
     </a>
   </Tip>
 }
@@ -59,6 +59,9 @@ function About({ bench, text, past, waiting }: { bench: Bench; text: string; pas
     {bench.blocked && <p>Blocked: {bench.blocked}</p>}
     {bench.booked_by && <p>Booked until <Time at={bench.booked_until} /></p>}
     {waiting > 0 && <p>{waiting === 1 ? '1 run waits' : `${waiting} runs wait`} for it</p>}
-    <p className="soft">{ended.length ? `Last 24 hours: ${passed} of ${ended.length} runs passed` : 'No run ended in the last 24 hours'}</p>
+    {ended.length > 0
+      ? <div className="ended"><p><b>Last runs</b><small>{passed} of {ended.length} passed in 24 hours</small></p>{ended.slice(-5).reverse().map((r) => <p key={r.id}><StateIcon state={r.verdict ?? 'error'} /><span>Run {r.id}, {r.title}</span><small><Time at={r.finished_at} /></small></p>)}</div>
+      : <p className="soft">No run ended in the last 24 hours</p>}
+    {failedInARow(past) >= TROUBLE && <p className="soft">Many failures in a row can come from the bench itself.</p>}
   </>
 }

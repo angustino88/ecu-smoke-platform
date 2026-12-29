@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
-import type { Bench, Verdict } from '../api'
-import { benchLine, changes, compare, csv, kinds, mostActive, passedShare, perDay, progress, runQuery, wires } from './logic'
+import type { Bench, Past, Verdict } from '../api'
+import { benchLine, changes, compare, csv, failedInARow, kinds, mostActive, passedShare, perDay, progress, runQuery, wires } from './logic'
 
 test('names of build files', () => {
   expect(kinds(['app.ELF', 'boot.hex', 'app.hex', 'cal.s19', 'README', 'x.7z'])).toEqual(['elf', 'hex', 'hex2', 'srec', 'file', 'file2'])
@@ -73,4 +73,12 @@ test('with many benches the menu keeps those where something goes on', () => {
   const all = [bench('a', { online: false }), bench('b'), bench('c', { run }), bench('d', { blocked: 'x' })]
   expect(mostActive(all, 3).map((b) => b.name)).toEqual(['b', 'c', 'd'])
   expect(mostActive(all, 9)).toEqual(all)
+})
+
+test('failures in a row', () => {
+  const row = (...verdicts: (Verdict | null)[]) => failedInARow(verdicts.map((verdict, id) => ({ id, verdict, state: verdict ? 'finished' : 'running' }) as Past))
+  expect(row()).toBe(0)
+  expect(row('failed', 'passed')).toBe(0)
+  expect(row('failed', 'passed', 'failed', 'error', null)).toBe(2)
+  expect(row('failed', 'canceled', 'failed')).toBe(2)
 })

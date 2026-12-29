@@ -1,5 +1,5 @@
 /** Small rules of the pages, without React, so that they are easy to test */
-import type { Bench, Cause, History, Run } from '../api'
+import type { Bench, Cause, History, Past, Run } from '../api'
 import { ago, duration } from '../ui/time'
 
 export const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
@@ -150,6 +150,12 @@ export function benchLine(b: Bench, now: number, me: string): { group: Group; sh
     return { group, short: `run ${b.run.id}`, text: `Run ${b.run.id}${left && `, ${left.replace('About ', '').replace('Takes ', '')}`}` }
   }
   return b.booked_by ? { group, short: 'booked', text: `Booked by ${b.booked_by === me ? 'you' : b.booked_by}` } : { group, short: 'free', text: 'Free' }
+}
+
+/** How many of the newest runs of a bench have failed, one after the other. A canceled run says nothing. */
+export function failedInARow(past: Past[]): number {
+  const ended = past.filter((r) => r.state === 'finished' && r.verdict !== 'canceled')
+  return ended.length - 1 - ended.findLastIndex((r) => r.verdict === 'passed')
 }
 
 /** The benches for a short list. Free and offline ones give way first, and the order stays as it was. */

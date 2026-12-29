@@ -215,6 +215,8 @@ test('the menu: what each bench does, and from there to its card', async ({ page
   const [first, second] = benches
   Object.assign(first!, { registered: true, online: true, blocked: 'New relay card (Tim)' })
   Object.assign(second!, { run: { id: 102, title: 'Nightly', started_at: '2026-12-29T02:29:00Z', usual: 240 } })
+  const past = (answers['/benches/activity'] as { benches: Record<string, Record<string, unknown>[]> }).benches
+  past['hil-05'] = past.simulation!.map((r) => ({ ...r, verdict: 'failed' }))
   for (let n = 3; n < 9; n++) benches.push({ ...first, name: `hil-0${n}`, blocked: '', booked_by: n === 3 ? 'Tim' : null, booked_until: n === 3 ? '2026-12-29T09:00:00Z' : null })
   await page.goto(`${PROJECT}/tests`)
   const lab = page.getByRole('navigation', { name: 'Benches' })
@@ -222,6 +224,12 @@ test('the menu: what each bench does, and from there to its card', async ({ page
   await expect(lab.getByRole('link', { name: 'simulation Run 102, 3 min left' })).toHaveAttribute('href', RUN)
   await expect(lab.getByRole('link', { name: 'hil-03 Booked by Tim' })).toBeVisible()
   await expect(lab.getByRole('link', { name: 'more benches' })).toBeVisible()
+  await lab.getByRole('link', { name: /^hil-05 .*The last 3 runs failed$/ }).hover()
+  await expect(page.getByRole('tooltip')).toContainText('0 of 3 passed in 24 hours')
+  await expect(page.getByRole('tooltip')).toContainText('Run 102, Nightly')
+  const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
+  expect(violations.map((v) => v.id)).toEqual([])
+  await page.mouse.move(900, 20)
   await lab.getByRole('link', { name: '1 run waits' }).focus()
   await expect(page.getByRole('tooltip')).toContainText('bench-01 is blocked: New relay card (Tim)')
   await lab.getByRole('link', { name: /^hil-06/ }).click()

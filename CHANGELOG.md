@@ -8,8 +8,8 @@
   benches have done. Each run also as share that passes or as time
 - Benches: how many are free, a time line of all benches, runs that wait and why, and a picture of the connections
 - Run: one square for each test, also while it goes on, the time that is left, and the tab **Time**
-- Menu: what each bench does, how far its run is and its last runs, with details when you point at it. It fits on a low
-  screen and can be narrow. **Settings** is now the wheel beside your name
+- Menu: what each bench does, how far its run is and if many runs failed in a row, with its last runs when you point
+  at it. It fits on a low screen and can be narrow. **Settings** is now the wheel beside your name
 - History, requirements, tests, pipelines and the list of runs show shares and times as bars
 
 **Server**

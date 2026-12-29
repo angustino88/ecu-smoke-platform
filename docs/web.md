@@ -26,8 +26,9 @@ The address of a page has everything that you have chosen: filters, tab, test. S
 
 The menu of your name has the theme (light, dark, or as the computer), all keys, and sign-out. **Settings** is the wheel beside it.
 
-The benches are always in view at the bottom of the menu: a ring fills up while a run goes on, and the small columns are the last
-five runs of 24 hours. Point at a bench to see more. A click opens its run, or its card on the page **Benches**. With more than six
+The benches are always in view at the bottom of the menu: a ring fills up while a run goes on. A red mark with a
+number means that so many runs have failed one after the other, so look at the bench itself too. Point at a bench to see its
+last runs. A click opens its run, or its card on the page **Benches**. With more than six
 benches, those that work or are blocked come first.
 
 ## Read the pictures
