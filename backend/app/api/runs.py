@@ -1,14 +1,15 @@
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 
 from app.api.deps import Db, Tester, Viewer
-from app.models import Build, Question, Run, RunEvent
+from app.models import Build, Question, Run, RunEvent, RunTest
 from app.services import documents, runs
 from app.services.errors import NotFound
+from app.services.results import BAD
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
@@ -29,16 +30,44 @@ def all_runs(
     project: str | None = None,
     pipeline: int | None = None,
     bench: str | None = None,
+    build: int | None = None,
     state: Literal["queued", "running", "finished"] | None = None,
-    before: int | None = None,
-    limit: int = Query(50, ge=1, le=200),
-) -> list[dict]:
-    query = select(Run).order_by(Run.id.desc()).limit(limit)
-    filters = {"project": project, "pipeline_id": pipeline, "bench": bench, "state": state}
-    query = query.filter_by(**{k: v for k, v in filters.items() if v is not None})
-    if before:
-        query = query.where(Run.id < before)
-    return [summary(r) for r in s.scalars(query)]
+    verdict: Annotated[list[str] | None, Query()] = None,
+    trigger: Literal["person", "time", "build"] | None = None,
+    kind: Literal["pipeline", "try", "check"] | None = None,
+    q: str = Query("", max_length=100),
+    page: int = Query(1, ge=1),
+    size: int = Query(25, ge=1, le=200),
+) -> dict:
+    """`q` looks into title, build, person and number."""
+    filters = {"pipeline_id": pipeline, "bench": bench, "build_id": build, "state": state}
+    filters |= {"trigger": trigger, "kind": kind}
+    query = select(Run).filter_by(**{k: v for k, v in filters.items() if v is not None})
+    if project:  # a check of a bench belongs to no project, so everybody sees it
+        query = query.where(Run.project.in_([project, ""]))
+    if verdict:
+        query = query.where(Run.verdict.in_(verdict))
+    if q := q.strip():
+        texts = (Run.title, Run.build_version, Run.created_by, Run.bench)
+        match = or_(*(text.icontains(q, autoescape=True) for text in texts))
+        number = q.lstrip("#")
+        query = query.where(match | (Run.id == int(number)) if _is_id(number) else match)
+    total = s.scalar(select(func.count()).select_from(query.subquery()))
+    found = list(s.scalars(query.order_by(Run.id.desc()).limit(size).offset((page - 1) * size)))
+    unreviewed = dict(
+        s.execute(
+            select(RunTest.run_id, func.count())
+            .where(RunTest.run_id.in_([r.id for r in found]), RunTest.verdict.in_(BAD))
+            .where(RunTest.cause.is_(None))
+            .group_by(RunTest.run_id)
+        ).all()
+    )
+    items = [summary(r) | {"unreviewed": unreviewed.get(r.id, 0)} for r in found]
+    return {"items": items, "total": total}
+
+
+def _is_id(text: str) -> bool:
+    return text.isascii() and text.isdigit() and int(text) < 2**31
 
 
 @router.get("/questions")
@@ -130,9 +159,13 @@ def cancel(id: int, user: Tester, s: Db) -> dict:
     return summary(run)
 
 
+class Again(BaseModel):
+    only_failed: bool = False
+
+
 @router.post("/{id}/again")
-def again(id: int, user: Tester, s: Db) -> dict:
-    run = runs.again(s, user, runs.find(s, id))
+def again(id: int, user: Tester, s: Db, body: Again | None = None) -> dict:
+    run = runs.again(s, user, runs.find(s, id), bool(body and body.only_failed))
     s.commit()
     return summary(run)
 

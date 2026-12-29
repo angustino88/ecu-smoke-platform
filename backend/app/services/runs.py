@@ -1,5 +1,6 @@
 """The queue of runs. PostgreSQL decides who gets a run, so there can be several servers."""
 
+import copy
 import logging
 import secrets
 from datetime import timedelta
@@ -26,7 +27,7 @@ from app.models import (
     User,
     utcnow,
 )
-from app.services import assets, documents
+from app.services import assets, documents, results
 from app.services.audit import note
 from app.services.auth import hash_of
 from app.services.errors import Conflict, NotFound, ServiceError
@@ -153,7 +154,7 @@ def _only(test: dict[str, Any]) -> dict[str, Any]:
     return {"suite.run": {"level": "full", "only": [test.get("id")]}}
 
 
-def again(s: Session, user: User, old: Run) -> Run:
+def again(s: Session, user: User, old: Run, only_failed: bool = False) -> Run:
     """With the same steps, tests, data and build as before, also if they have changed since then"""
     documents.check_rights(user, old.payload.get("pipeline"))
     copied = ("kind", "project", "title", "pipeline_id", "pipeline_version", "build_id")
@@ -165,10 +166,30 @@ def again(s: Session, user: User, old: Run) -> Run:
         created_by=user.name,
         owner_id=user.id,
     )
+    if only_failed:
+        _leave_out_passed(s, old, run)
     s.add(run)
     s.flush()
     note(s, user, "started run", f"{run.id} {run.title}, again after {old.id}")
     return run
+
+
+def _leave_out_passed(s: Session, old: Run, run: Run) -> None:
+    """Flashing and the other steps stay. It is not a run of the pipeline for statistics, because
+    a run with only the failed tests says nothing about the software as a whole."""
+    failed = select(RunTest.test).where(RunTest.run_id == old.id, RunTest.verdict.in_(results.BAD))
+    chosen = sorted(set(s.scalars(failed)))
+    if not chosen:
+        raise ServiceError("No test of this run has failed.")
+    pipeline = copy.deepcopy(old.payload["pipeline"])
+    for stage in pipeline["stages"]:
+        for step in stage["steps"]:
+            if isinstance(step, dict) and "suite.run" in step:
+                given = step["suite.run"]
+                level = given if isinstance(given, str) else (given or {}).get("level", "smoke")
+                step["suite.run"] = {"level": level, "only": chosen}
+    run.payload = old.payload | {"pipeline": pipeline}
+    run.kind, run.title = "try", f"{old.title}: failed tests of run {old.id}"
 
 
 # ---- For the agent
@@ -247,16 +268,7 @@ def finish(s: Session, run: Run, outcome: dict[str, Any]) -> None:
     run.counts = outcome.get("counts", {})
     if run.canceled_by and run.verdict == "canceled":
         run.reason = f"{run.canceled_by} has canceled the run."
-    s.query(RunTest).filter_by(run_id=run.id).delete()
-    for test in outcome.get("tests", []):
-        s.add(
-            RunTest(
-                run_id=run.id,
-                test=test["id"],
-                **{k: test[k] for k in ("row", "component", "title", "verdict", "reason")},
-                duration=test["duration"],
-            )
-        )
+    results.store(s, run, outcome.get("tests", []))
     s.query(Question).filter_by(run_id=run.id).update({"closed": True})
     bench = s.get(Bench, run.bench)
     bench.last_seen = utcnow()

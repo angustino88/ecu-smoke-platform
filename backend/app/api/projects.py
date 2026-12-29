@@ -61,6 +61,9 @@ def _planned(planned: PlannedTest) -> dict:
         "level": planned.test.level,
         "status": planned.status,
         "reason": planned.reason,
+        "references": planned.test.references,
+        "tags": planned.test.tags,
+        "owner": planned.test.owner,
     }
 
 

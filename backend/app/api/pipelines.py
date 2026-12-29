@@ -23,7 +23,7 @@ def _schedule(schedule: Schedule) -> dict:
 @router.get("/pipelines")
 def pipelines(_: Viewer, s: Db, project: str | None = None) -> list[dict]:
     found = documents.all_of(s, "pipeline", project)
-    newest = select(func.max(Run.id)).where(Run.pipeline_id.is_not(None)).group_by(Run.pipeline_id)
+    newest = select(func.max(Run.id)).where(Run.kind == "pipeline").group_by(Run.pipeline_id)
     last = {r.pipeline_id: r for r in s.scalars(select(Run).where(Run.id.in_(newest)))}
     schedules: dict[int, list[dict]] = {}
     for schedule in s.scalars(select(Schedule).order_by(Schedule.id)):

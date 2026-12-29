@@ -31,6 +31,11 @@ location /api/ {
     }
 }
 
+# Prometheus asks http://backend:8000/api/metrics in the network of the containers.
+location = /api/metrics {
+    deny all;
+}
+
 location /assets/ {
     expires 1y;
 }

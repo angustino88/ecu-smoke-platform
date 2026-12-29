@@ -243,7 +243,45 @@ class RunTest(Base):
     title: Mapped[str]
     verdict: Mapped[str] = mapped_column(String(12))
     reason: Mapped[str]
+    signature: Mapped[str] = mapped_column(default="", server_default="")  # reason without numbers
     duration: Mapped[float]
+    cause: Mapped[str | None] = mapped_column(String(10))  # of the newest review
+    measurements: Mapped[list[Measurement]] = relationship(
+        cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class Measurement(Base):
+    """A measured value of one test in one run, for trends over many runs"""
+
+    __tablename__ = "measurements"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    run_test_id: Mapped[int] = mapped_column(
+        ForeignKey("run_tests.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str]
+    unit: Mapped[str]
+    value: Mapped[float]
+    low: Mapped[float | None]
+    high: Mapped[float | None]
+    verdict: Mapped[str] = mapped_column(String(10))
+
+
+class Review(Base):
+    """What a person has found out about a failed test. Never changed, only added."""
+
+    __tablename__ = "reviews"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    run_test_id: Mapped[int] = mapped_column(
+        ForeignKey("run_tests.id", ondelete="CASCADE"), index=True
+    )
+    cause: Mapped[str] = mapped_column(String(10))  # software, test, bench, none
+    comment: Mapped[str]
+    ticket: Mapped[str]
+    who: Mapped[str]
+    at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
 class Question(Base):

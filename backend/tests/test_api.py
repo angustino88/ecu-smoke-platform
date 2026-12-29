@@ -269,7 +269,7 @@ def test_a_missed_schedule_starts_once(tester, pipeline, database):
         s.get(Schedule, schedule["id"]).next_at = utcnow() - timedelta(days=2)
     jobs.tick()
     jobs.tick()
-    found = tester.get("/runs")
+    found = tester.get("/runs")["items"]
     assert [(r["trigger"], r["created_by"]) for r in found] == [("time", "Schedule")]
     tester.call("POST", path, 422, kind="time", cron="every day")
 
@@ -278,7 +278,7 @@ def test_a_new_build_starts_its_pipelines_and_replaces_the_waiting_run(tester, p
     tester.call("POST", f"/pipelines/{pipeline}/schedules", kind="build")
     upload(tester, "1")
     upload(tester, "2")
-    new, old = tester.get("/runs")
+    new, old = tester.get("/runs")["items"]
     assert (new["build_version"], new["state"]) == ("2", "queued")
     assert (old["build_version"], old["verdict"]) == ("1", "canceled")
 
@@ -291,7 +291,7 @@ def test_a_schedule_that_cannot_start_says_why(tester, pipeline, database):
         found.next_at, found.bench = utcnow(), "gone"
     jobs.tick()
     assert tester.get("/pipelines")[0]["schedules"][0]["problem"] == "There is no bench gone."
-    assert tester.get("/runs") == []
+    assert tester.get("/runs")["total"] == 0
 
 
 # ---- People

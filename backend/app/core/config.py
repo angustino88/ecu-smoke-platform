@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     lost_after_minutes: int = 10
     keep_days: int = 180  # files and events of a run. Its result stays
     max_file_bytes: int = 2_000_000_000
+    log_json: bool = False  # one JSON object for each line, for a system that collects logs
 
     def check(self) -> None:
         with_microsoft = bool(self.aad_tenant_id and self.aad_client_id)
