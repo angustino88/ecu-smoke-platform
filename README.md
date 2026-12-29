@@ -67,6 +67,7 @@ python setup_venv.py
 | `run` | Runs tests. Writes `report.html`, `result.json`, `junit.xml`, `measurements.csv`, `run.log` and one bus log (BLF) for each bus. `--repeat 20` finds unstable tests |
 | `validate` | Checks all files and names what is missing, without a bench |
 | `check` | Connects to each device and asks who it is |
+| `scan` | Lists the CAN channels, serial ports and SCPI devices of this PC, with their settings for a bench file |
 | `spec` | Writes the test specification from the test files |
 | `e2e` | Lists the E2E profiles, or checks the protection of a project with frames from a log |
 | `steps` | Lists all steps. `--markdown` writes `docs/steps.md` |

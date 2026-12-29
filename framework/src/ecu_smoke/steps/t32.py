@@ -1,8 +1,11 @@
 from fnmatch import fnmatchcase
-from typing import Literal
+from typing import Annotated, Literal
+
+from pydantic import Field, model_validator
 
 from ecu_smoke.engine.context import Context
-from ecu_smoke.errors import BenchError, SpecError
+from ecu_smoke.engine.measure import Curve
+from ecu_smoke.errors import BenchError, CheckFailed, SpecError
 from ecu_smoke.spec.types import Duration
 from ecu_smoke.steps.base import NumberCheck, Step, limits, show, step, timing
 
@@ -73,6 +76,106 @@ class T32Expect(NumberCheck):
     @classmethod
     def text(cls, a):
         return f"Read {a['variable']}", f"{limits(a)}{timing(a)}"
+
+
+@step("t32.record")
+class T32Record(_Debugger):
+    """Records variables while the next steps run, also values that are there only for a moment"""
+
+    variables: list[str] = Field(min_length=1, max_length=16)
+    period: Annotated[Duration, Field(ge=0.005, le=1)] = Field(
+        "10ms",
+        validate_default=True,
+        description="From 5ms to 1s. TRACE32 can be slower, with many variables or a slow CPU",
+    )
+
+    @model_validator(mode="after")
+    def _once(self):
+        if len(set(self.variables)) < len(self.variables):
+            raise ValueError("each variable only once")
+        return self
+
+    def run(self, ctx: Context):
+        debugger = ctx.bench.debugger
+        ctx.recorded = {}
+        ctx.undo("stop the recording", lambda: debugger.stop_recording(keep=False))
+        debugger.start_recording(self.variables, self.period)
+
+    @classmethod
+    def text(cls, a):
+        names = a["variables"]
+        what = ", ".join(names) if isinstance(names, list) else names
+        return f"Record {what} every {a.get('period', '10ms')}", ""
+
+
+@step("t32.recorded")
+class T32Recorded(_Debugger):
+    """Ends the recording and checks every value of a variable in it"""
+
+    variable: str
+    min: float | None = Field(None, description="No value may be lower")
+    max: float | None = Field(None, description="No value may be higher")
+    reaches: float | None = Field(None, description="This value must be there at least once")
+    tolerance: float = Field(0.0, ge=0, description="Of `reaches`")
+
+    @model_validator(mode="after")
+    def _something(self):
+        if self.min is None and self.max is None and self.reaches is None:
+            raise ValueError("needs min, max or reaches")
+        return self
+
+    def run(self, ctx: Context):
+        ctx.recorded = ctx.recorded or ctx.bench.debugger.stop_recording()
+        if self.variable not in ctx.recorded:
+            there = ", ".join(ctx.recorded) or "nothing"
+            raise SpecError(f"{self.variable} was not recorded, but {there}")
+        samples = ctx.recorded[self.variable]
+        low, high = min(v for _, v in samples), max(v for _, v in samples)
+        wrong = next(
+            (
+                (time, value)
+                for time, value in samples
+                if not (self.min is None or value >= self.min)  # also what is not a number
+                or not (self.max is None or value <= self.max)
+            ),
+            None,
+        )
+        margin = max(self.tolerance, 1e-9)
+        reached = self.reaches is None or any(abs(v - self.reaches) <= margin for _, v in samples)
+
+        curve = Curve()
+        for time, value in samples:
+            curve.add(time, value)
+        name, good = f"{self.variable}, recorded", wrong is None and reached
+        # For the trend: the lowest value if only that has a limit, else the highest
+        shown = low if self.max is None and self.min is not None else high
+        ctx.measure(name, shown, "", self.min, self.max, curve.points, good)
+        if wrong:
+            raise CheckFailed(
+                f"{self.variable} is {show(wrong[1])} after {wrong[0] * 1000:.0f} ms of the "
+                f"recording, expected {self.wanted(self.model_dump())}"
+            )
+        if not reached:
+            raise CheckFailed(
+                f"{self.variable} is never {show(self.reaches)}, only {show(low)} to {show(high)}"
+            )
+        gap = max((b[0] - a[0] for a, b in zip(samples, samples[1:], strict=False)), default=0)
+        return (
+            f"{show(low)} to {show(high)} in {len(samples)} values, "
+            f"at most {gap * 1000:.0f} ms apart"
+        )
+
+    @staticmethod
+    def wanted(a) -> str:
+        parts = [limits({"min": a.get("min"), "max": a.get("max")})]
+        if a.get("reaches") is not None:
+            tolerance = f" ± {a['tolerance']}" if a.get("tolerance") else ""
+            parts.append(f"{show(a['reaches'])}{tolerance} at least once")
+        return ", ".join(part for part in parts if part)
+
+    @classmethod
+    def text(cls, a):
+        return f"Look at all recorded values of {a['variable']}", cls.wanted(a)
 
 
 @step("t32.cpu")

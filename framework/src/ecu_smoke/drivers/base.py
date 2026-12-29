@@ -15,9 +15,10 @@ from typing import Any, ClassVar
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from ecu_smoke.errors import SpecError
+from ecu_smoke.errors import NotSetUp, SpecError
 
 type Value = int | float
+type Samples = dict[str, list[tuple[float, Value]]]  # variable: seconds since the start, value
 
 
 class DeviceConfig(BaseModel):
@@ -79,6 +80,14 @@ class Debugger(Device):
 
     @abstractmethod
     def command(self, text: str) -> None: ...
+
+    def start_recording(self, variables: list[str], period: float) -> None:
+        """Reads the variables again and again while other steps run."""
+        raise NotSetUp(f"{self.name} cannot record variables")
+
+    def stop_recording(self, keep: bool = True) -> Samples:
+        """What was recorded. Empty without `keep`, or if there is no recording."""
+        return {}
 
 
 class PowerSupply(Device):

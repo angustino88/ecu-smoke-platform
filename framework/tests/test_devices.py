@@ -203,6 +203,7 @@ class T32:
 
     def __init__(self):
         self.done, self.running, self.error = [], False, ""
+        self.options, self.printed, self.records, self.size = {}, "", 0, 1000
         self.variable = types.SimpleNamespace(
             read=lambda name: types.SimpleNamespace(value=len(name)),
             write=lambda name, value: self.done.append(f"{name}={value}"),
@@ -210,6 +211,11 @@ class T32:
 
     def cmd(self, text):
         self.done.append(text)
+        if text.startswith("PRinTer.FILE "):
+            self.file = text.split('"')[1]
+        if text.startswith("WinPrint.") and self.printed:
+            with open(self.file, "w", encoding="utf-8") as file:
+                file.write(self.printed)
 
     def cmm(self, text, timeout):
         self.done.append(text)
@@ -223,25 +229,44 @@ class T32:
         self.running = False
 
     def fnc(self, text):
-        found = {"STATE.RUN()": self.running, "ERROR.OCCURRED()": bool(self.error)}
+        found = {
+            "STATE.RUN()": self.running,
+            "ERROR.OCCURRED()": bool(self.error),
+            "SNOOPer.RECORDS()": self.records,
+            "SNOOPer.SIZE()": self.size,
+            "Var.ADDRESS(Speed)": "D:0x70000100",
+            "Var.ADDRESS(Door)": "D:0x70000104",
+            "Var.ADDRESS(Door_Bit)": "D:0x70000104",
+        }
         return found.get(text, self.error)
 
     def disconnect(self):
         self.done.append("disconnect")
 
 
-def test_trace32(files, monkeypatch, tmp_path):
+@pytest.fixture
+def t32(files, monkeypatch):
+    """TRACE32 and the debugger of a bench that is connected to it"""
     program = T32()
     module = types.ModuleType("lauterbach.trace32.rcl")
-    module.connect = lambda **_: program
+    module.connect = lambda **options: program.options.update(options) or program
     module.BaseError = RuntimeError
     for name in ("lauterbach", "lauterbach.trace32"):
         monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
     sys.modules["lauterbach.trace32"].rcl = module
     monkeypatch.setitem(sys.modules, "lauterbach.trace32.rcl", module)
-    bench = _bench(files, "trace32", {"driver": "trace32", "attach": "SYStem.Attach"})
-    debugger = bench.devices["trace32"]
-    debugger.connect()
+
+    def connect(**settings):
+        bench = _bench(files, "trace32", {"driver": "trace32"} | settings)
+        bench.devices["trace32"].connect()
+        return program, bench.devices["trace32"]
+
+    return connect
+
+
+def test_trace32(t32, tmp_path):
+    program, debugger = t32(attach="SYStem.Attach")
+    assert (program.options["protocol"], program.options["port"]) == ("TCP", 20000)
     assert debugger.read("Speed") == 5
     debugger.write("Test_Speed", 3)
     debugger.reconnect()
@@ -260,6 +285,195 @@ def test_trace32(files, monkeypatch, tmp_path):
     with pytest.raises(BenchError, match="no script"):
         debugger.run_script(tmp_path / "none.cmm", [], 1)
     debugger.close()
+
+
+def test_trace32_over_udp_and_values_without_a_number(t32):
+    program, debugger = t32(protocol="UDP", packlen=1024)
+    assert (program.options["protocol"], program.options["packlen"]) == ("UDP", 1024)
+    answers = iter([True, "OPEN"])
+    program.variable.read = lambda name: types.SimpleNamespace(value=next(answers))
+    assert debugger.read("Door_Open") == 1
+    with pytest.raises(BenchError, match="Door_State is not a number: 'OPEN'"):
+        debugger.read("Door_State")
+
+
+# The columns that the reference tools of the bench read, with an enumeration and a truth value
+RECORDS = """"B::SNOOPer.List Address Data TIme.Back Mark Var"
+"record","address","data","ti.back","mark","var"
+"-0000000004","D:70000100","0000002A","5.000000","----","Speed","42",
+"-0000000003","D:70000104","01","0.000020","----","Door","OPEN","1",
+"-0000000002","D:70000100","FFFFFFFE","0.010000","----","Speed","-2",
+"-0000000001","D:70000104","10","20.000us","----","Door","TRUE",
+"""
+
+
+def test_trace32_records_variables(t32):
+    program, debugger = t32()
+    with pytest.raises(BenchError, match="stands still"):
+        debugger.start_recording(["Speed"], 0.01)
+    program.running = True
+    with pytest.raises(SpecError, match="Door_Bit and Door have the same address"):
+        debugger.start_recording(["Door", "Door_Bit"], 0.01)
+    debugger.start_recording(["Speed", "Door"], 0.01)
+    assert "SNOOPer.SELect V.RANGE(Speed) V.RANGE(Door)" in program.done
+    assert {"SNOOPer.Rate 10ms", "SNOOPer.SIZE 120000."} <= set(program.done)
+    assert program.done[-1] == "SNOOPer.Arm"
+    with pytest.raises(SpecError, match="still recording"):
+        debugger.start_recording(["Speed"], 0.01)
+    program.printed, program.records = RECORDS, 4
+    found = debugger.stop_recording()
+    assert found["Speed"] == [(0, 42), (pytest.approx(0.01002), -2)]
+    assert found["Door"] == [(pytest.approx(0.00002), 1), (pytest.approx(0.01004), 16)]
+    assert program.done[-1] == "SNOOPer.RESet" and debugger.stop_recording() == {}
+
+
+@pytest.mark.parametrize(
+    ("printed", "records", "size", "problem"),
+    [
+        (RECORDS, 0, 1000, "recorded nothing"),
+        (RECORDS, 1000, 1000, "longer than 600 s"),
+        (RECORDS, 5, 1000, "printed 4 of 5 records"),
+        (RECORDS.replace("70000104", "70000999"), 4, 1000, "cannot read this record"),
+        (RECORDS.replace('"42",', '"1","2","3",'), 4, 1000, "cannot read this record"),
+        ("\n".join(RECORDS.splitlines()[:3]), 1, 1000, "no value of Door"),
+        ("", 4, 1000, "It has to run on this PC"),
+    ],
+)
+def test_a_recording_with_a_gap_is_an_error(t32, printed, records, size, problem):
+    program, debugger = t32(timeout=0.3)
+    program.running = True
+    debugger.start_recording(["Speed", "Door"], 0.01)
+    program.printed, program.records, program.size = printed, records, size
+    with pytest.raises(BenchError, match=problem):
+        debugger.stop_recording()
+    assert program.done[-1] == "SNOOPer.RESet"
+
+
+# ---- Power supplies
+
+
+class Toellner:
+    """Two outputs behind Telnet: asks for the terminal, greets, and splits its answers"""
+
+    def __init__(self):
+        self.done, self.channel, self.bits, self.trips = [], 1, 0, False
+        self.volts, self.on = {1: 0.0, 2: 0.0}, {1: False, 2: False}
+        self.terminal = b""
+
+    def answer(self, text):
+        self.done.append(text)
+        command, _, value = text.partition(" ")
+        if command == "*IDN?":
+            return "TOELLNER,TOE8952-20,123,1.0"
+        if command == "*ESR?":
+            bits, self.bits = self.bits | 0x80, 0  # it was switched on: no error
+            return str(bits)
+        if command == ":INST:NSEL":
+            self.channel = int(value)
+        elif command == ":VOLT":
+            self.volts[self.channel] = float(value)
+        elif command == ":OUTP":
+            self.on[self.channel] = value == "ON" and not self.trips
+        elif command == ":OUTP:STATE?":
+            return str(int(self.on[self.channel]))
+        elif command == ":MEAS:VOLT?":
+            return str(self.volts[self.channel] if self.on[self.channel] else 0.0)
+        elif command not in ("*CLS", "SYST:LANG", ":CURR", ":VOLT:PROT"):
+            self.bits |= 0x20
+        return None
+
+    def __call__(self, connection):
+        out = connection.wfile
+        out.write(bytes([255, 253, 24, 255, 251, 1, 255]))  # the last command is cut
+        out.write(bytes([253, 3]) + b"Welcome\r\n" + bytes([255, 250, 24, 1, 255, 240]))
+        # WILL and the type of the terminal, DONT echo, WONT suppress go-ahead
+        self.terminal = connection.rfile.read(3 + 3 + 3 + 15)
+        for line in connection.rfile:
+            if (reply := self.answer(line.decode().strip())) is not None:
+                out.write(b"\r\n" + reply.encode()[:1])
+                out.write(reply.encode()[1:] + b"\r\n")
+
+
+@pytest.fixture
+def toellner(files):
+    from ecu_smoke.simulation.world import _Server
+
+    device = Toellner()
+    server = _Server(device)
+    address = f"telnet://127.0.0.1:{server.port}"
+    settings = {"driver": "scpi-power", "profile": "toellner-toe8952", "address": address}
+    supply = _bench(files, "toe", settings).devices["toe"]
+    supply.connect()
+    yield device, supply
+    supply.close()
+    server.stop()
+
+
+def test_a_supply_behind_telnet(toellner):
+    device, supply = toellner
+    assert device.done[:4] == ["*IDN?", "*CLS", "*ESR?", "SYST:LANG CIIL"]
+    assert sorted(device.terminal.split(b"\xff")) == sorted(
+        [b"", b"\xfb\x18", b"\xfe\x01", b"\xfc\x03", b"\xfa\x18\x00DEC-VT100", b"\xf0"]
+    )
+    supply.set_output(2, 13.5, 3)
+    supply.protect(2, 16)
+    supply.switch(2, True)
+    assert (supply.voltage(2), supply.voltage(1)) == (13.5, 0)
+    assert device.on == {1: False, 2: True}
+    supply.switch(2, False)
+    assert supply.voltage(2) == 0
+    with pytest.raises(SpecError, match="at most 20 V"):
+        supply.set_output(1, 24, 1)
+    with pytest.raises(BenchError, match=":WRONG: 160"):
+        supply._do(":WRONG")
+
+
+def test_an_output_that_its_protection_switches_off_is_a_bench_error(toellner, monkeypatch):
+    monkeypatch.setattr("ecu_smoke.drivers.scpi_power.SWITCH_TIME", 0.1)
+    device, supply = toellner
+    device.trips = True
+    with pytest.raises(BenchError, match="channel 1 stays off. Has its protection"):
+        supply.switch(1, True)
+
+
+def test_telnet_without_an_answer(files):
+    from ecu_smoke.drivers.telnet import Telnet
+    from ecu_smoke.simulation.world import _Server
+
+    server = _Server(lambda connection: connection.rfile.readline())  # then it hangs up
+    place = Telnet("127.0.0.1", server.port, 0.2)
+    with pytest.raises(OSError):
+        place.query("*IDN?")
+    place.close()
+    server.stop()
+    settings = {"driver": "scpi-power", "profile": "toellner-toe8952", "address": "telnet://[::"}
+    with pytest.raises(BenchError, match="does not answer"):
+        _bench(files, "toe", settings).devices["toe"].connect()
+
+
+def test_scan_gives_the_settings_for_a_bench_file(monkeypatch, capsys):
+    import can
+    import pyvisa
+    from serial.tools import list_ports
+
+    from ecu_smoke.cli import main
+
+    channel = types.SimpleNamespace(name="VN1630A Channel 2")
+    found = {"channel": 1, "serial": 585416, "supports_fd": True, "vector_channel_config": channel}
+    monkeypatch.setattr(can, "detect_available_configs", lambda interfaces: [found])
+    ports = [("COM5", "Relay", "0012"), ("COM1", "Plain", None)]
+    named = [
+        types.SimpleNamespace(device=d, description=t, serial_number=number)
+        for d, t, number in ports
+    ]
+    monkeypatch.setattr(list_ports, "comports", lambda: named)
+    monkeypatch.setattr(pyvisa, "ResourceManager", lambda _: 1 / 0)
+    assert main(["scan"]) == 0
+    text = capsys.readouterr().out
+    assert "VN1630A Channel 2, CAN FD\n" in text
+    assert "interface: vector, channel: 1, options: {serial: 585416}" in text
+    assert 'usb_serial: "0012"' in text and "port: COM1" in text
+    assert "cannot be searched" in text
 
 
 def test_the_command_line_checks_and_describes(files, capsys):

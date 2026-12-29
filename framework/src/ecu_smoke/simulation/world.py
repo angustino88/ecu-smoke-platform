@@ -109,6 +109,8 @@ class Simulation:
         def answer(command: str) -> str | None:
             if command == "*IDN?":
                 return "RIGOL TECHNOLOGIES,DP832,SIMULATED,00.01"
+            if match := re.fullmatch(r":OUTP\? CH([123])", command):
+                return "ON" if on[int(match[1])] else "OFF"
             if command == ":SYST:ERR?":
                 return errors.pop(0) if errors else '0,"No error"'
             if match := re.fullmatch(r":APPL CH([123]),([\d.]+),([\d.]+)", command):

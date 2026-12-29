@@ -4,7 +4,8 @@ Needs Windows, Python, Git, and the driver of each device: Vector XL Driver, TRA
 DP832 needs only its IP address, a relay module only its COM port.
 
 1. Write the bench file `benches/<name>.yaml` in `ecu-smoke-assets`, see `benches/example.yaml`. Load it on the
-   page **Settings**.
+   page **Settings**. After step 2, `.\ecu-smoke scan` lists the CAN channels, serial ports and SCPI devices of this
+   PC with their settings for this file.
 2. Install the agent on the PC:
 
    ```
@@ -47,6 +48,40 @@ schtasks /Create /TN "ECU smoke agent" /SC ONLOGON /TR "C:\ecu-smoke\.venv\Scrip
 
 Let the PC sign in by itself after a restart, and switch off its sleep mode.
 
+## TRACE32
+
+It has to be open, with the remote API in `config.t32`. Both kinds work:
+
+| `config.t32` | Bench file |
+|---|---|
+| `RCL=NETTCP`, `PORT=20000` | `{driver: trace32}` |
+| `RCL=NETASSIST`, `PORT=20000`, `PACKLEN=1024` | `{driver: trace32, protocol: UDP}` |
+
+`t32.record` uses the SNOOPer trace and changes its settings. The debugger must be able to read the memory while the
+CPU runs, and TRACE32 has to run on the same PC as the agent.
+
+## CAN interfaces of Vector
+
+There are two ways to name a channel:
+
+- `channel: 0` with `options: {app_name: ECU-Smoke}`: the channel that the Vector Hardware Manager gives to this name.
+- `channel: 0` with `options: {serial: 585416}`: the first channel of the interface with this serial number. It needs no
+  entry in the Hardware Manager and stays the same when somebody connects a second interface.
+
+For CAN FD, set `fd: true` and `data_bitrate`. The sample point is 70 % then. For another one, write the segments into
+`options`, as in the CAN description of the vehicle: `tseg1_abr`, `tseg2_abr`, `sjw_abr` for the arbitration and
+`tseg1_dbr`, `tseg2_dbr`, `sjw_dbr` for the data. The sample point is (1 + tseg1) / (1 + tseg1 + tseg2).
+
+## Power supplies
+
+| Device | Bench file |
+|---|---|
+| Rigol DP832 | `profile: rigol-dp832`, `address: TCPIP::192.168.10.20::INSTR` |
+| Toellner TOE 8952-20 | `profile: toellner-toe8952`, `address: telnet://192.168.10.21:<port>`, or `ASRL5::INSTR` with `baud` |
+
+For a Toellner with another voltage, see [extending.md](extending.md). After each switching the supply is asked whether
+its output is really on or off. An output that its protection has switched off is an error of the bench, not of the ECU.
+
 ## Good to know
 
 - The agent keeps its files in `%LOCALAPPDATA%\ecu-smoke-agent`. `agent.json` has the token of this bench: do
@@ -55,6 +90,5 @@ Let the PC sign in by itself after a restart, and switch off its sleep mode.
 - `Ctrl+C` stops the agent. A run that goes on is canceled, and the ECU is switched off.
 - Anybody who can edit tests can switch power, write the variables and start the commands that the project file
   allows. Do not give the account of the agent more rights than it needs.
-- Only TRACE32 with the remote API can be used: `RCL=NETTCP` and `PORT=20000` in `config.t32`.
 
 **Not tested yet on a real Windows bench.** Try it with one device after the other, with `ecu-smoke check`.

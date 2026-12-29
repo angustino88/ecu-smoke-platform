@@ -65,6 +65,7 @@ messages must be measured on the real bench before narrow limits are used.
 |---|---|
 | Steps, planner, engine, reports, CAN, ISO-TP, UDS | Automatic tests on the simulated ECU |
 | SCPI driver and DP832 profile | Against a simulated DP832 with the commands of its manual |
+| Telnet, Toellner profile | Against a stand-in with the commands of the reference tools of the bench |
 | Serial relay driver | Against a simulated module |
 | Web page | Automatic tests in Chromium with real answers of the server: work of a tester, accessibility (axe, WCAG 2.2 AA) of every page in light and dark, phone size |
 | Server, agent | Automatic tests with PostgreSQL 18, a real agent process and the simulated ECU: network loss, crash, cancel, questions |

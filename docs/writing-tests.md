@@ -56,6 +56,22 @@ The checks keep every measured value with its unit and its limits: cycle times, 
 The report shows them, `measurements.csv` has them for Excel, and the page shows how they change from build to
 build. So give a check its real limits: a value that comes close to them is visible before it fails.
 
+## Short events
+
+`t32.expect` reads a variable about every 10 ms, and only while this step runs. A peak between two steps stays unseen.
+`t32.record` lets the debugger read up to 16 variables while the next steps run, and `t32.recorded` checks every value:
+
+```yaml
+- t32.record: {variables: [Motor_Current, Motor_Off], period: 5ms}
+- can.signal: {message: BodyCmd, signal: LockReq, value: 1}
+- wait: 500ms
+- t32.recorded: {variable: Motor_Current, max: 20}         # never higher, not even once
+- t32.recorded: {variable: Motor_Off, reaches: 1}          # was 1 at least once
+```
+
+The first `t32.recorded` ends the recording. A recording takes at most 10 minutes. It still sees only what is there at
+the moment of a sample: the result names the longest distance between two of them.
+
 ## Wrong messages
 
 `can.message` stops a message or sends it with a wrong checksum, counter, data ID or length, also for an exact number

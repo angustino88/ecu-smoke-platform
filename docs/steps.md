@@ -274,6 +274,27 @@ Reads a variable of the ECU software and keeps its value
 | `variable` | string | yes |  |
 | `save` | string | yes |  |
 
+## `t32.record`
+
+Records variables while the next steps run, also values that are there only for a moment
+
+| Field | Value | Needed | Notes |
+|---|---|---|---|
+| `variables` | list | yes |  |
+| `period` | such as `500ms` |  | From 5ms to 1s. TRACE32 can be slower, with many variables or a slow CPU |
+
+## `t32.recorded`
+
+Ends the recording and checks every value of a variable in it
+
+| Field | Value | Needed | Notes |
+|---|---|---|---|
+| `variable` | string | yes |  |
+| `min` | number |  | No value may be lower |
+| `max` | number |  | No value may be higher |
+| `reaches` | number |  | This value must be there at least once |
+| `tolerance` | number |  | Of `reaches` |
+
 ## `t32.script`
 
 Runs a PRACTICE script of the project
