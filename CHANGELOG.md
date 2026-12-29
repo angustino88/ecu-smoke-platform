@@ -46,7 +46,7 @@
 **Server**
 
 - The answers for project data and tests have the layers, the origin of each value and the changes to shared tests. Each
-  result keeps the version of its layer and its owner (migration 0003)
+  result keeps the version of its layer and its owner
 - `/api/v1/benches/activity`, and `usual`, `recent` and `components` in the answers for runs, benches, pipelines and the overview
 
 ## 0.2.0
