@@ -1,8 +1,9 @@
 import { CalendarClock, Play, Plus, Workflow } from 'lucide-react'
 import { useState } from 'react'
 import { call, type Pipeline, type Schedule } from '../api'
+import { Cells } from '../charts/marks'
 import { useApp, useBenches, useCanEdit, usePipelines, useReload } from '../data'
-import { inProject, runPath } from '../router'
+import { go, inProject, runPath } from '../router'
 import { Badge, Dialog, Empty, Failure, Field, Loading, Page, Panel, Table, Time, useAction } from '../ui'
 import { DAYS, words } from './logic'
 import { StartRun } from './StartRun'
@@ -22,8 +23,8 @@ export function PipelinesPage() {
       {!list ? !pipelines.error && <Loading /> : !list.length ? <Empty icon={<Workflow />} title="No pipeline yet" action={create}>A pipeline says what happens in which order: flash, smoke tests, all tests, switch off.</Empty>
         : <Table label="Pipelines" rows={list} rowKey={(p) => p.id} href={(p) => inProject(project, 'pipelines', p.id)} columns={[
           { key: 'name', title: 'Pipeline', kind: 'wide', sort: (p) => p.name, cell: (p) => <><a className="name" href={inProject(project, 'pipelines', p.id)}>{p.name}</a>{p.content.description && <small>{p.content.description}</small>}</> },
-          { key: 'stages', title: 'Stages', cell: (p) => <span className="soft">{p.content.stages.map((s) => s.name).join(' → ')}</span> },
-          { key: 'last', title: 'Last run', kind: 'tight', cell: (p) => (p.last_run ? <a href={runPath(p.last_run.id)}><Badge state={stateOf(p.last_run)} /></a> : <span className="soft">Never</span>) },
+          { key: 'stages', title: 'Stages', kind: 'wide', cell: (p) => <ol className="flow">{p.content.stages.map((s) => <li key={s.name} className={s.when ? 'when' : ''} title={s.when === 'always' ? 'Runs always' : s.when ? 'Runs only after a failure' : undefined}>{s.name}</li>)}</ol> },
+          { key: 'last', title: 'Last runs', kind: 'tight', cell: (p) => (p.last_run ? <span className="row" style={{ flexWrap: 'nowrap' }}><a href={runPath(p.last_run.id)}><Badge state={stateOf(p.last_run)} /></a><Cells label={`Last runs of ${p.name}`} onOpen={(key) => void go(runPath(Number(key)))} cells={p.recent.map((r) => ({ key: String(r.id), state: stateOf(r), title: `Run ${r.id}` }))} /></span> : <span className="soft">Never</span>) },
           { key: 'time', title: 'Starts by itself', kind: 'tight', cell: (p) => <>
             {p.schedules.map((s) => <Schedules key={s.id} schedule={s} onChange={canEdit ? () => setTiming({ pipeline: p.id, schedule: s }) : undefined} />)}
             {canEdit && <button className="button quiet small" onClick={() => setTiming({ pipeline: p.id })}><CalendarClock />Add a time</button>}

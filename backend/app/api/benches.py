@@ -1,7 +1,7 @@
 import secrets
 from datetime import timedelta
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
@@ -39,10 +39,24 @@ def benches(_: Viewer, s: Db) -> list[dict]:
                 "blocked": bench.blocked,
                 "booked_by": people.get(bench.booked_by) if booked else None,
                 "booked_until": bench.booked_until if booked else None,
-                "run": {"id": run.id, "title": run.title} if run else None,
+                "run": {
+                    "id": run.id,
+                    "title": run.title,
+                    "started_at": run.started_at,
+                    "usual": runs.usual(s, run),
+                }
+                if run
+                else None,
             }
         )
     return result
+
+
+@router.get("/activity")
+def activity(_: Viewer, s: Db, hours: int = Query(24, ge=1, le=24 * 14)) -> dict:
+    now = utcnow()
+    since = now - timedelta(hours=hours)
+    return {"since": since, "until": now} | runs.activity(s, since)
 
 
 def _find(s, name: str) -> Bench:

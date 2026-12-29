@@ -275,10 +275,13 @@ def overview(s: Session, project: str, days: int) -> dict[str, Any]:
     builds = {r.id: r.build_version for r in found}
     tests: dict[str, dict[str, Any]] = {}
     last: dict[tuple[str, str], str] = {}  # verdict by test and build
+    parts: dict[str, dict[int, list[int]]] = {}  # how many passed and failed, by component and run
     query = select(RunTest).where(RunTest.run_id.in_(builds)).order_by(RunTest.run_id, RunTest.id)
     for t in s.scalars(query):
         if t.verdict not in COUNTED:
             continue
+        part = parts.setdefault(t.component, {}).setdefault(t.run_id, [0, 0])
+        part[t.verdict in BAD] += 1
         key = key_of(t.test, t.row)
         entry = tests.setdefault(
             key,
@@ -336,6 +339,7 @@ def overview(s: Session, project: str, days: int) -> dict[str, Any]:
         "unstable": most("changes"),
         "slow": most("duration"),
         "benches": _busy(s, since, now),
+        "components": [{"name": name, "runs": parts[name]} for name in sorted(parts)],
     }
 
 

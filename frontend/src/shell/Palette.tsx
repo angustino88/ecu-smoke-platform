@@ -1,15 +1,15 @@
-import { CircuitBoard, FlaskConical, Hash, Package, Workflow } from 'lucide-react'
+import { CircuitBoard, FlaskConical, Hash, Package, Settings, Workflow } from 'lucide-react'
 import { Dialog } from 'radix-ui'
 import { useState, type ReactNode } from 'react'
 import { useApp, useBenches, useBuilds, usePipelines, useTests } from '../data'
-import { go, inProject, runPath, testPath } from '../router'
+import { benchPath, go, inProject, runPath, testPath } from '../router'
 import { PAGES } from './Shell'
 
 interface Found { key: string; icon: ReactNode; title: string; about: string; to: string }
 
 /** Search for everything that has a page. Works with the keyboard alone. */
 export function Palette({ onClose }: { onClose: () => void }) {
-  const { project } = useApp()
+  const { project, user } = useApp()
   const tests = useTests(project).data ?? []
   const pipelines = usePipelines(project).data ?? []
   const builds = useBuilds(project).data ?? []
@@ -18,10 +18,12 @@ export function Palette({ onClose }: { onClose: () => void }) {
   const [at, setAt] = useState(0)
   const all: Found[] = [
     ...PAGES.flatMap((g) => g.pages).map((p) => ({ key: `page/${p.key}`, icon: <p.icon />, title: p.title, about: 'Page', to: inProject(project, p.key) })),
+    { key: 'page/benches', icon: <CircuitBoard />, title: 'Benches', about: 'Page', to: '/benches' },
+    ...(user.role === 'admin' ? [{ key: 'page/settings', icon: <Settings />, title: 'Settings', about: 'Page', to: '/settings' }] : []),
     ...[...new Map(tests.map((t) => [t.id, t])).values()].map((t) => ({ key: `test/${t.id}`, icon: <FlaskConical />, title: `${t.id} ${t.title}`, about: 'Test', to: testPath(project, t.id) })),
     ...pipelines.map((p) => ({ key: `pipeline/${p.id}`, icon: <Workflow />, title: p.name, about: 'Pipeline', to: inProject(project, 'pipelines', p.id) })),
     ...builds.map((b) => ({ key: `build/${b.id}`, icon: <Package />, title: b.version, about: 'Runs with this build', to: `${inProject(project, 'runs')}?q=${encodeURIComponent(b.version)}` })),
-    ...benches.map((b) => ({ key: `bench/${b.name}`, icon: <CircuitBoard />, title: b.name, about: 'Bench', to: '/benches' })),
+    ...benches.map((b) => ({ key: `bench/${b.name}`, icon: <CircuitBoard />, title: b.name, about: 'Bench', to: benchPath(b.name) })),
   ]
   const words = text.toLowerCase().split(/\s+/).filter(Boolean)
   const number = /^#?(\d{1,9})$/.exec(text.trim())

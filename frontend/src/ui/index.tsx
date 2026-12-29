@@ -28,10 +28,10 @@ export function Page({ title, crumbs, about, badge, actions, children }: {
   </div>
 }
 
-export function Panel({ title, about, actions, flush, children, className = '' }: {
-  title?: ReactNode; about?: ReactNode; actions?: ReactNode; flush?: boolean; children: ReactNode; className?: string
+export function Panel({ id, title, about, actions, flush, children, className = '' }: {
+  id?: string; title?: ReactNode; about?: ReactNode; actions?: ReactNode; flush?: boolean; children: ReactNode; className?: string
 }) {
-  return <section className={`panel ${className}`}>
+  return <section id={id} className={`panel ${className}`}>
     {(title || actions) && <header><div>{title && <h2>{title}</h2>}{about && <p>{about}</p>}</div>{actions && <div className="actions">{actions}</div>}</header>}
     <div className={flush ? '' : 'inside'}>{children}</div>
   </section>
@@ -56,10 +56,10 @@ export const Fact = ({ name, children }: { name: string; children: ReactNode }) 
 
 // ---- Controls
 
-export const Tip = ({ text, children }: { text: ReactNode; children: ReactNode }) => (
+export const Tip = ({ text, children, side, card }: { text: ReactNode; children: ReactNode; side?: 'right'; card?: boolean }) => (
   <Tooltip.Root>
     <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
-    <Tooltip.Portal><Tooltip.Content className="tip" sideOffset={5}>{text}</Tooltip.Content></Tooltip.Portal>
+    <Tooltip.Portal><Tooltip.Content className={`tip ${card ? 'card' : ''}`} side={side} sideOffset={side ? 10 : 5} collisionPadding={8}>{text}</Tooltip.Content></Tooltip.Portal>
   </Tooltip.Root>
 )
 export const TipProvider = ({ children }: { children: ReactNode }) => <Tooltip.Provider delayDuration={350}>{children}</Tooltip.Provider>

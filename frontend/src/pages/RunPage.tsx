@@ -3,14 +3,18 @@ import { ChevronDown, Download, FileText, RotateCcw, Square } from 'lucide-react
 import { useEffect, useRef, useState } from 'react'
 import { call, e, get, type EventPage, type Question, type Run, type RunMeasurement, type RunTests } from '../api'
 import { Gauge, limits } from '../charts'
+import { VerdictBar } from '../charts/figures'
+import { Cells, type Cell } from '../charts/marks'
+import { Waterfall } from '../charts/timeline'
 import { useBenches, useCanEdit, useReload, useRunTests } from '../data'
 import { go, inProject, runPath, useQueryState } from '../router'
 import { show } from '../steps/form'
 import {
-  Badge, CountBar, duration, Empty, Fact, Failure, inOrder, LABEL, Loading, Menu, number, Page, Panel, SearchBox, size, StateIcon, sure, Table, Tabs, Time, toast, useAction, useNow,
+  Badge, Choice, duration, Empty, Fact, Failure, Loading, Menu, number, Page, Panel, percent, SearchBox, size, StateIcon, sure, Table, Tabs, Time, toast, TONE, useAction, useNow,
 } from '../ui'
-import { csv, download } from './logic'
-import { add, EMPTY, isBad, openQuestions, whyWaiting, type Live } from './live'
+import { RunProgress } from './BenchesPage'
+import { csv, download, passedShare } from './logic'
+import { add, EMPTY, isBad, openQuestions, whyWaiting, type Live, type Part } from './live'
 import { RunTestsView } from './RunTestsView'
 import { secondsOf, stateOf } from './RunsPage'
 
@@ -37,7 +41,7 @@ function useLive(id: number) {
 
 export function RunPage({ id }: { id: number }) {
   const { live, page, error } = useLive(id)
-  const about = useQuery({ queryKey: ['run', id], queryFn: () => get<Run & { stages: string[]; variables: Record<string, unknown> }>(`/runs/${id}`), staleTime: Infinity })
+  const about = useQuery({ queryKey: ['run', id], queryFn: () => get<Run & { stages: string[]; variables: Record<string, unknown>; usual: number | null }>(`/runs/${id}`), staleTime: Infinity })
   const [query, setQuery] = useQueryState()
   const canEdit = useCanEdit()
   const reload = useReload()
@@ -55,6 +59,7 @@ export function RunPage({ id }: { id: number }) {
   const failures = (run.counts.failed ?? 0) + (run.counts.error ?? 0)
   const again = (only: boolean) => void act(async () => { const next = await call<Run>('POST', `/runs/${id}/again`, { only_failed: only }); await reload('runs'); toast(`Run ${next.id} has started`); void go(runPath(next.id)) })
   const files = Object.entries(run.files).map(([name, bytes]) => ({ name, bytes, href: `/api/v1/runs/${id}/files/${e(name)}` }))
+  const share = passedShare(run)
   const report = files.find((f) => f.name === 'report.html')
   const tab = query.get('tab') ?? 'tests'
   return <Page
@@ -74,7 +79,7 @@ export function RunPage({ id }: { id: number }) {
   >
     <Failure error={problem ?? error ?? results.error} />
     {openQuestions(page.questions, now).map((q) => <Ask key={q.name} question={q} />)}
-    <Panel><div className="summary">
+    <Panel className={`verdict ${TONE[stateOf(run)]}`}><div className="summary">
       <dl className="facts">
         {run.build_version && <Fact name="Build"><code>{run.build_version}</code></Fact>}
         <Fact name="Bench">{run.bench ?? run.bench_wanted ?? 'The first free one'}</Fact>
@@ -87,18 +92,23 @@ export function RunPage({ id }: { id: number }) {
       {run.state === 'queued' && <Waiting run={run} />}
       {run.state !== 'queued' && run.reason && !failures && <p className="note warn">{run.reason}</p>}
       {over && run.canceled_by && <p className="soft">Canceled by {run.canceled_by}</p>}
-      {Object.keys(run.counts).length > 0 && <>
-        <CountBar counts={run.counts} large />
-        <p className="legend">{inOrder(run.counts).map(([verdict, count]) => <span key={verdict}><StateIcon state={verdict} quiet /><b className="num">{count}</b>{LABEL[verdict].toLowerCase()}</span>)}</p>
-      </>}
+      {run.state === 'running' && run.started_at && <div>
+        <RunProgress started={run.started_at} usual={about.data.usual} />
+        {live.now && <p className="now-step"><StateIcon state="running" quiet /><span><b>{live.now.place}</b> {live.now.text}</span></p>}
+      </div>}
+      {Object.keys(run.counts).length > 0 && <div className="score">
+        {share !== null && <p><strong>{percent(share)}</strong><small>of the tests pass</small></p>}
+        <VerdictBar counts={run.counts} />
+      </div>}
       {over && results.data && results.data.tests.length > 0 && <Changes run={run} results={results.data} onShow={(change) => setQuery({ only: change, tab: null, test: null })} onAgainst={(other) => setQuery({ against: other })} />}
     </div></Panel>
     {run.kind === 'check' ? <Devices live={live} /> : <>
       {(run.state !== 'queued' || live.stages.length > 0) && <Stages names={about.data.stages} live={live} chosen={query.get('test')} onChoose={(key) => setQuery({ test: key, tab: null, only: null, q: null })} over={Boolean(over)} />}
       {run.state !== 'queued' && <Tabs value={tab} onChange={(next) => setQuery({ tab: next === 'tests' ? null : next })} items={[
-        { key: 'tests', title: 'Tests', count: live.tests.size }, { key: 'values', title: 'Measured values' },
+        { key: 'tests', title: 'Tests', count: live.tests.size }, { key: 'time', title: 'Time' }, { key: 'values', title: 'Measured values' },
       ]}>
-        {tab === 'values' ? <Values run={run} over={Boolean(over)} against={query.get('against')} other={results.data?.against?.id} /> : <RunTestsView run={run} live={live} results={results.data?.tests} now={now} />}
+        {tab === 'time' ? <Times live={live} now={now} onOpen={(key) => setQuery({ test: key, tab: null, only: null, q: null })} />
+          : tab === 'values' ? <Values run={run} over={Boolean(over)} against={query.get('against')} other={results.data?.against?.id} /> : <RunTestsView run={run} live={live} results={results.data?.tests} now={now} />}
       </Tabs>}
     </>}
   </Page>
@@ -166,7 +176,10 @@ function Stages({ names, live, chosen, onChoose, over }: { names: string[]; live
       const running = stage?.state === 'running'
       // A stage has its own steps, such as flashing, or tests, or both.
       const place = stage?.steps.length ? name : (tests.find(isBad) ?? tests[0])?.key ?? name
-      return <li key={name}>
+      const cells: Cell[] = tests.map((t) => ({ key: t.key, state: t.state, title: t.id, about: t.reason || t.title }))
+      // While the stage goes on, its map already has a place for each test that comes.
+      for (let n = tests.length; running && n < stage.total; n++) cells.push({ key: `${name} ${n}`, state: 'queued', title: `Test ${n + 1} of ${stage.total}` })
+      return <li key={name} className={cells.length ? 'wide' : ''}>
         <button className="stage" aria-pressed={chosen === name || tests.some((t) => t.key === chosen)} disabled={!stage} onClick={() => onChoose(place)}>
           <StateIcon state={stage?.state ?? (over ? 'not run' : 'queued')} />
           <span><strong>{name}</strong><small>
@@ -174,9 +187,30 @@ function Stages({ names, live, chosen, onChoose, over }: { names: string[]; live
             {(stage?.attempts ?? 0) > 1 && `, ${stage!.attempts} tries`}
           </small>{running && stage.total > 0 && <progress max={stage.total} value={done} aria-label={`Tests of ${name}`} />}</span>
         </button>
+        {cells.length > 0 && <Cells kind="map" label={`Tests of ${name}`} cells={cells} chosen={chosen} onOpen={(key) => { if (live.tests.has(key)) onChoose(key) }} />}
       </li>
     })}
   </ol>
+}
+
+/** Where the time of the run went */
+function Times({ live, now, onOpen }: { live: Live; now: number; onOpen: (key: string) => void }) {
+  const [order, setOrder] = useState<'time' | 'slow'>('time')
+  const start = Math.min(...live.stages.map((s) => Date.parse(s.at)))
+  const bar = (part: Part, name: string) => {
+    const from = (Date.parse(part.at) - start) / 1000
+    return { key: part.key, name, title: part.title, state: part.state, start: from, seconds: part.state === 'running' ? Math.max(0, (now - start) / 1000 - from) : part.duration }
+  }
+  const tests = [...live.tests.values()].map((t) => ({ stage: t.stage, ...bar(t, t.id) }))
+  const stages = live.stages.map((s) => bar(s, s.id))
+  if (!stages.length) return <Empty title="Nothing has run yet" />
+  const end = Math.max(...[...stages, ...tests].map((b) => b.start + b.seconds))
+  const groups = order === 'slow' ? [{ name: 'Slowest first', bars: tests.toSorted((a, b) => b.seconds - a.seconds) }]
+    : stages.map((s) => { const mine = tests.filter((t) => t.stage === s.key); return { name: s.name, bars: mine.length ? mine : [s] } })
+  return <Panel title={`${duration(end)} from the first to the last test`} about="Click a row to see its steps" flush actions={
+    <Choice label="Order" value={order} onChange={setOrder} options={[{ key: 'time', title: 'As it has run' }, { key: 'slow', title: 'Slowest first' }]} />}>
+    <Waterfall groups={groups} end={end} onOpen={onOpen} />
+  </Panel>
 }
 
 /** All measured values of the run in one table */

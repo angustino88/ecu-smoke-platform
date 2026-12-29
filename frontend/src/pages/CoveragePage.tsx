@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Download, FileCheck2 } from 'lucide-react'
 import { e, get, type Coverage, type CoveredTest } from '../api'
+import { PartsBar } from '../charts/figures'
 import { useApp } from '../data'
 import { runPath, testPath, useQueryState } from '../router'
 import { Badge, Choice, Empty, Failure, LABEL, Loading, Page, Panel, SearchBox, Table, Tag } from '../ui'
@@ -25,11 +26,15 @@ export function CoveragePage() {
   const found = data?.references.filter((r) => `${r.name} ${r.tests.map((t) => t.id).join(' ')}`.toLowerCase().includes(search)) ?? []
   const shown = found.filter((r) => !show || stateOfReference(r) === show)
   const count = (state: string) => found.filter((r) => stateOfReference(r) === state).length
+  const every = (state: string) => data?.references.filter((r) => stateOfReference(r) === state).length ?? 0
   return <Page title="Requirements" about="Which test checks which requirement, with the newest result. The names come from the field References of the tests" actions={data && <button className="button" onClick={() => download(`${project}-requirements.csv`, csv([
     ['requirement', 'test', 'title', 'last result', 'run'], ...data.references.flatMap((r) => r.tests.map((t) => [r.name, t.id, t.title, t.verdict ? LABEL[t.verdict] : 'No result', t.run])), ...data.without.map((t) => ['', t.id, t.title, t.verdict ? LABEL[t.verdict] : 'No result', t.run]),
   ]))}><Download />CSV</button>}>
     <Failure error={error} />
     {!data ? !error && <Loading /> : <>
+      {data.references.length > 0 && <Panel><PartsBar label="Requirements" parts={[
+        { key: 'passed', name: 'All tests passed', count: every('passed'), tone: 'good' }, { key: 'failed', name: 'With a failure', count: every('failed'), tone: 'bad' }, { key: 'open', name: 'Without a full result', count: every('open'), tone: 'none' },
+      ]} /></Panel>}
       <div className="filters">
         <SearchBox value={query.get('q') ?? ''} onChange={(q) => setQuery({ q })} placeholder="Search requirement or test" />
         <Choice label="Result" value={show} onChange={(next) => setQuery({ show: next })} options={[{ key: '', title: 'All', count: found.length }, { key: 'passed', title: 'All tests passed', count: count('passed') }, { key: 'failed', title: 'With a failure', count: count('failed') }, { key: 'open', title: 'Without a full result', count: count('open') }]} />

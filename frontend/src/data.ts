@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useContext } from 'react'
-import { e, get, type Bench, type Build, type Names, type Pipeline, type Projects, type RunList, type RunTests, type StepInfo, type TestRow, type User } from './api'
+import { e, get, type Activity, type Bench, type Build, type Names, type Pipeline, type Projects, type RunList, type RunTests, type StepInfo, type TestRow, type User } from './api'
 
 export const App = createContext<{ user: User; project: string; projects: Projects }>(null!)
 export const useApp = () => useContext(App)
@@ -16,6 +16,8 @@ export const useBuilds = (project: string) =>
   })
 export const useBenches = () =>
   useQuery({ queryKey: ['benches'], queryFn: () => get<Bench[]>('/benches'), refetchInterval: 4000 })
+export const useActivity = (hours: string) =>
+  useQuery({ queryKey: ['activity', hours], queryFn: () => get<Activity>(`/benches/activity?hours=${hours}`), refetchInterval: 10_000, placeholderData: (before) => before })
 export const useSteps = () =>
   useQuery({ queryKey: ['steps'], queryFn: () => get<StepInfo[]>('/steps'), staleTime: Infinity })
 export const useNames = (project: string, search = '') =>

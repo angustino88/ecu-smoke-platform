@@ -132,6 +132,7 @@ def one(id: int, _: Viewer, s: Db) -> dict:
     return summary(run) | {
         "stages": [stage["name"] for stage in pipeline["stages"]],
         "variables": (pipeline.get("variables") or {}) | run.payload["variables"],
+        "usual": runs.usual(s, run),
     }
 
 

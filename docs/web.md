@@ -2,7 +2,7 @@
 
 | Page | What you do there |
 |---|---|
-| **Overview** | See if the software gets better or worse: pass rate, each run, tests that fail most, unstable tests, slow tests, causes of failures |
+| **Overview** | See the newest result, and if the software gets better or worse: pass rate, each run, which component fails in which run, tests that fail most, unstable and slow tests, causes of failures, and what the benches have done |
 | **Runs** | Find a run, start one, watch it step by step, cancel it, answer its questions |
 | **History** | Results of each test over the last runs, as a table of tests and runs |
 | **Requirements** | Which test checks which requirement, and its newest result |
@@ -10,7 +10,7 @@
 | **Project data** | Fill in what the tests need: variables, limits, DTCs. Switch a test off with a reason |
 | **Pipelines** | Say what happens in which order, and when it starts by itself |
 | **Builds** | Upload the ELF, HEX, BIN or IMG files of a software version |
-| **Benches** | See who is online, check devices, book or block a bench, set up an agent |
+| **Benches** | See who is free, what each bench has done in the last hours or days, what waits and why, and how a bench is connected. Check devices, book or block a bench, set up an agent |
 | **Settings** | Administrators: load the tests from Git, give roles, read the log |
 
 The address of a page has everything that you have chosen: filters, tab, test. So copy it to show somebody the same.
@@ -20,10 +20,30 @@ The address of a page has everything that you have chosen: filters, tab, test. S
 | `Ctrl K` or `/` | Search pages, tests, pipelines, builds and runs. A number opens the run |
 | `F`, `J`, `K` | In a run: next failure, next test, test before |
 | `R` | Review the failure |
+| `M` | Make the menu narrow or wide |
 | `?` | All keys |
 | `Ctrl S` | Save a test, a pipeline or the project data |
 
-The menu of your name has the theme (light, dark, or as the computer), all keys, and sign-out.
+The menu of your name has the theme (light, dark, or as the computer), all keys, and sign-out. **Settings** is the wheel beside it.
+
+The benches are always in view at the bottom of the menu: a ring fills up while a run goes on. A red mark with a
+number means that so many runs have failed one after the other, so look at the bench itself too. Point at a bench to see its
+last runs. A click opens its run, or its card on the page **Benches**. With more than six
+benches, those that work or are blocked come first.
+
+## Read the pictures
+
+| Picture | Where | What it says |
+|---|---|---|
+| Row of small columns | Overview, Benches, Pipelines, history of a test | The last results, newest at the right. A failure is red and also taller |
+| Field of squares | Run, below each stage | One square for each test. A failure has a white dot, an empty square still waits or was not run |
+| Components and runs | Overview | How many tests have failed. A red column is a bad build, a red row is a weak component |
+| Rows with blocks | Overview, Benches | When each bench has worked. The number at the right is its share of the time |
+| PC, wires, ECU | Benches | What the bench can do. Green is ready, moving blue works, dashed gray is offline |
+| **Time** | Run | When each test has run and how long, or the slowest first |
+
+Point at a mark to see more, click to open it. With the keyboard, `Tab` goes to the picture, `←` `→` choose and `Enter` opens.
+The time that is left of a run is a guess from the last five runs of its pipeline.
 
 ## First run
 
