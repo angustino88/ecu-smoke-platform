@@ -137,6 +137,8 @@ class CanChannel:
         """Raises BenchError if the PC no longer receives, so that nobody blames the ECU."""
         if self.notifier.exception:
             raise BenchError(f"CAN bus {self.name} stopped receiving: {self.notifier.exception}")
+        if self.restbus and self.restbus.problem:
+            raise BenchError(f"CAN bus {self.name} stopped sending: {self.restbus.problem}")
 
     # ---- Send
 

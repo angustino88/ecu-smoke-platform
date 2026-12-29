@@ -3,16 +3,14 @@
 import threading
 import time
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any
 
 import can
 from cantools.database.can import Message
 
-from ecu_smoke.can.database import Database, decode
-from ecu_smoke.can.protection import PROFILES
+from ecu_smoke.can.database import Database
+from ecu_smoke.can.protection import Error
 from ecu_smoke.errors import SpecError
-
-type Corruption = Literal["checksum", "counter", "length"]
 
 
 @dataclass
@@ -22,8 +20,10 @@ class _Entry:
     period: float
     due: float = 0.0
     active: bool = True
-    corruption: Corruption | None = None
-    counter: int = 0
+    error: Error | None = None
+    left: int | None = None  # wrong frames that are still to be sent. None: until further notice
+    jump: int = 0
+    counter: int | None = None  # the last one that was sent
 
 
 class Restbus:
@@ -32,6 +32,7 @@ class Restbus:
     def __init__(self, database: Database, bus: can.BusABC) -> None:
         self.bus = bus  # replaced after a restart of the channel
         self.send_errors = 0
+        self.problem = ""  # why it had to stop
         self._database = database
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -41,6 +42,9 @@ class Restbus:
             for m in database.received
             if m.cycle_time
         }
+        for name in self._entries.keys() & database.protection.keys():
+            protection = database.protection[name]
+            protection.protect(bytes(protection.message.length), protection.lowest)  # does it work?
 
     @property
     def running(self) -> bool:
@@ -89,31 +93,42 @@ class Restbus:
         with self._lock:
             self._entry(message).active = active
 
-    def corrupt(self, message: str, corruption: Corruption | None) -> None:
+    def corrupt(
+        self,
+        message: str,
+        error: Error | None,
+        frames: int | None = None,
+        jump: int | None = None,
+    ) -> None:
+        """`frames`: how many are wrong, and then the message is right again. `jump`: how far the
+        counter goes with each wrong frame. None: half of its range, which no receiver accepts."""
         entry = self._entry(message)
-        if (
-            corruption in ("checksum", "counter")
-            and message not in self._database.config.protection
-        ):
-            raise SpecError(f"{message} has no protection in the project file")
+        self._database.can_be_wrong(message, error)
+        protection = self._database.protection.get(message)
         with self._lock:
-            entry.corruption = corruption
+            entry.error, entry.left = error, frames
+            entry.jump = jump or (protection.span // 2 if protection else 0)
+
+    def period(self, message: str) -> float:
+        return self._entry(message).period
+
+    def is_corrupt(self, message: str) -> bool:
+        return self._entry(message).error is not None
 
     def _frame(self, entry: _Entry) -> can.Message:
-        protection = self._database.config.protection.get(entry.message.name)
-        values = dict(entry.values)
+        protection, error = self._database.protection.get(entry.message.name), entry.error
+        data = entry.message.encode(entry.values, strict=False)
         if protection:
-            values[protection.counter] = entry.counter
-            if entry.corruption != "counter":
-                top = PROFILES[protection.profile].counter_max
-                entry.counter = 0 if entry.counter >= top else entry.counter + 1
-        data = entry.message.encode(values, strict=False)
-        if protection:
-            data = self._database.protect(entry.message, data)
-            if entry.corruption == "checksum":
-                data = _break_checksum(self._database, entry.message, data)
-        if entry.corruption == "length":
+            if error != "counter" or entry.counter is None:
+                steps = entry.jump if error == "counter_jump" else 1
+                entry.counter = protection.next(entry.counter, steps)
+            data = protection.protect(data, entry.counter, error)
+        if error == "length":
             data = data[:-1]
+        if error and entry.left is not None:
+            entry.left -= 1
+            if entry.left <= 0:
+                entry.error = None
         return can.Message(
             arbitration_id=entry.message.frame_id,
             is_extended_id=entry.message.is_extended_frame,
@@ -126,7 +141,11 @@ class Restbus:
             now = time.perf_counter()
             with self._lock:
                 due = [e for e in self._entries.values() if e.due <= now]
-                frames = [self._frame(e) for e in due if e.active]
+                try:
+                    frames = [self._frame(e) for e in due if e.active]
+                except SpecError as error:  # from the checksum of the project
+                    self.problem = str(error)
+                    return
                 for entry in due:
                     entry.due += entry.period
                     if entry.due < now:  # the PC was busy: no burst to catch up
@@ -138,9 +157,3 @@ class Restbus:
                 except can.CanError, OSError, ValueError:
                     self.send_errors += 1
             self._stop.wait(max(0.0, next_due - time.perf_counter()))
-
-
-def _break_checksum(database: Database, message: Message, data: bytes) -> bytes:
-    name = database.config.protection[message.name].checksum
-    values = decode(message, data)
-    return message.encode(values | {name: values[name] ^ 0xFF}, strict=False)

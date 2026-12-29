@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Self
 
 from ecu_smoke.can.channel import CanChannel
-from ecu_smoke.can.database import Database
+from ecu_smoke.can.database import load_databases
 from ecu_smoke.drivers import base
 from ecu_smoke.errors import BenchError, NotSetUp, SmokeError, SpecError
 from ecu_smoke.spec.files import load_bench, load_project
@@ -34,9 +34,7 @@ class Bench:
         self.simulation = None
         self.buses: dict[str, CanChannel] = {}
         self._uds: UdsClient | None = None
-        self.databases = {
-            name: Database(bus, project.path(bus.database)) for name, bus in project.buses.items()
-        }
+        self.databases = load_databases(project)
         if project.uds and project.uds.bus not in config.buses:
             raise SpecError(f"bench {config.bench} has no bus {project.uds.bus}")
         settings = {name: dict(device) for name, device in config.devices.items()}

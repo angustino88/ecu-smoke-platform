@@ -56,6 +56,11 @@ The checks keep every measured value with its unit and its limits: cycle times, 
 The report shows them, `measurements.csv` has them for Excel, and the page shows how they change from build to
 build. So give a check its real limits: a value that comes close to them is visible before it fails.
 
+## Wrong messages
+
+`can.message` stops a message or sends it with a wrong checksum, counter, data ID or length, also for an exact number
+of frames. [e2e.md](e2e.md) has the errors and how a project describes the protection of its messages.
+
 ## Is a test stable?
 
 A test that sometimes fails costs more than it finds. Repeat a new test before others use it:

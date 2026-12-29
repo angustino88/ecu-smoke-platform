@@ -3,8 +3,9 @@ from typing import Literal
 
 from pydantic import Field, model_validator
 
+from ecu_smoke.can.protection import Error
 from ecu_smoke.engine.context import Context
-from ecu_smoke.errors import CheckFailed, NotSetUp, SpecError
+from ecu_smoke.errors import BenchError, CheckFailed, NotSetUp, SpecError
 from ecu_smoke.spec.types import CanId, Duration, HexBytes, format_duration
 from ecu_smoke.steps.base import Step, hexa, limits, step, timing
 
@@ -86,18 +87,52 @@ class CanSignal(_Message):
         return f"Send {a['message']}.{a['signal']} = {a['value']}{raw}", ""
 
 
+_WRONG = {
+    "counter": "with a counter that stands still",
+    "counter_jump": "with a counter that jumps",
+    "data_id": "with the data ID of another message",
+    "length": "one byte too short",
+    "length_field": "with a wrong length in its protection",
+}
+
+
 @step("can.message")
 class CanMessage(_Message):
     """Stops a message that the ECU receives, or sends it with an error"""
 
     action: Literal["start", "stop", "corrupt"]
-    error: Literal["checksum", "counter", "length"] | None = None
+    error: Error | None = Field(
+        None,
+        description="`counter`: it stands still. `counter_jump`: it leaves out values. `data_id`: "
+        "that of another message. `length`: one byte too short. `length_field`: wrong E2E length",
+    )
+    frames: int | None = Field(
+        None,
+        ge=1,
+        le=10_000,
+        description="So many wrong frames, then right ones again. The step ends after the last "
+        "wrong one. Empty: wrong until the next `start`",
+    )
+    jump: int | None = Field(
+        None, ge=2, description="How far `counter_jump` goes. Empty: half of the range"
+    )
 
     @model_validator(mode="after")
     def _error(self):
         if (self.action == "corrupt") != (self.error is not None):
             raise ValueError("`error` belongs to the action corrupt")
+        if self.frames and self.action != "corrupt":
+            raise ValueError("`frames` belongs to the action corrupt")
+        if self.jump and self.error != "counter_jump":
+            raise ValueError("`jump` belongs to the error counter_jump")
         return self
+
+    def check(self, project, databases):
+        super().check(project, databases)
+        database = databases[self.bus_name(project)]
+        database.can_be_wrong(self.message, self.error)
+        if self.jump and self.jump >= (span := database.protection[self.message].span):
+            raise SpecError(f"the counter of {self.message} has {span} values, so jump less far")
 
     def run(self, ctx: Context):
         restbus = self.channel(ctx).restbus
@@ -111,14 +146,24 @@ class CanMessage(_Message):
         ctx.undo(f"send {self.message} again", normal)
         if self.action == "stop":
             restbus.set_active(self.message, False)
-        else:
-            restbus.corrupt(self.message, self.error)
+            return None
+        restbus.corrupt(self.message, self.error, self.frames, self.jump)
+        if self.frames is None:
+            return None
+        end = time.monotonic() + 1 + 2 * self.frames * restbus.period(self.message)
+        while restbus.is_corrupt(self.message):
+            if time.monotonic() > end:
+                raise BenchError(f"{self.message} is not sent. Is the restbus started?")
+            ctx.sleep(0.002)
+        return f"{self.frames} wrong frames sent"
 
     @classmethod
     def text(cls, a):
         message = a["message"]
         if a["action"] == "corrupt":
-            return f"Send {message} with a wrong {a.get('error')}", ""
+            what = _WRONG.get(a.get("error"), f"with a wrong {a.get('error')}")
+            count = f"{a['frames']} times " if a.get("frames") else ""
+            return f"Send {message} {count}{what}", ""
         words = {"start": f"Send {message} normally again", "stop": f"Stop sending {message}"}
         return words.get(a["action"], message), ""
 
@@ -275,14 +320,14 @@ class CanCycle(_Receives):
 
 @step("can.protection")
 class CanProtection(_Receives):
-    """Checks counter and checksum of a message"""
+    """Checks the end-to-end protection of a message: checksum, counter, data ID and length"""
 
     frames: int = Field(20, ge=2, le=1000)
 
     def check(self, project, databases):
         super().check(project, databases)
         database = databases[self.bus_name(project)]
-        if self.message not in database.config.protection:
+        if self.message not in database.protection:
             raise SpecError(f"{self.message} has no `protection` in the project")
 
     def run(self, ctx: Context):
@@ -299,7 +344,7 @@ class CanProtection(_Receives):
     def text(cls, a):
         return (
             f"Record {a.get('frames', 20)} frames of {a['message']}",
-            "Every checksum is correct, and the counter goes up by one",
+            "Every protection is correct, and the counter goes up by one",
         )
 
 

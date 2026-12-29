@@ -55,11 +55,8 @@ with it at once.
 
 ## A checksum
 
-```python
-from ecu_smoke.can.protection import PROFILES, Profile
-
-PROFILES["my-profile"] = Profile(checksum=lambda data_id, data: ..., counter_max=15)
-```
+All profiles of AUTOSAR are there. The project file describes others, with a formula or a Python function, see
+[e2e.md](e2e.md).
 
 ## Scripts without test files
 

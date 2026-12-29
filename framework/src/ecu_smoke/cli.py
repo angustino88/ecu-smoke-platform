@@ -62,6 +62,10 @@ def _parser() -> argparse.ArgumentParser:
     spec.add_argument("-p", "--project", type=Path, help="also the tests of this project")
     spec.add_argument("-o", "--output", type=Path)
     add("check", "Asks every device of a bench who it is", "project", "bench", "run")
+    e2e = add("e2e", "Lists the E2E profiles, or checks the protection of a project with frames")
+    e2e.add_argument("-p", "--project", type=Path, help="lists its protected messages")
+    e2e.add_argument("message", nargs="?", help="name of a protected message")
+    e2e.add_argument("frames", nargs="*", metavar="FRAME", help='bytes from a log: "CC 00 00 …"')
     steps = add("steps", "Lists all steps that a test can use")
     steps.add_argument("--markdown", action="store_true")
     schema = add("schema", "Writes the JSON schema of a file, for the help in an editor")
@@ -121,6 +125,49 @@ def _validate(args) -> int:
     ready = sum(item.status == "ready" for item in planned)
     print(f"{ready} of {len(planned)} are ready to run, {invalid} are invalid")
     return WRONG_FILES if invalid else 0
+
+
+def _e2e(args) -> int:
+    from ecu_smoke.can.database import load_databases
+    from ecu_smoke.can.protection import AUTOSAR, STANDARD, fitting
+    from ecu_smoke.spec.files import load_project
+    from ecu_smoke.spec.types import parse_bytes
+
+    if not args.project:
+        if args.message:
+            raise SmokeError("a message needs --project")
+        for name, profile in (AUTOSAR | STANDARD).items():
+            print(f"{name:15} {profile.about}")
+        return 0
+    protections = {
+        name: protection
+        for database in load_databases(load_project(args.project)).values()
+        for name, protection in database.protection.items()
+    }
+    if not args.message:
+        for name, protection in protections.items():
+            print(f"{name}: {protection}")
+        return 0
+    if args.message not in protections:
+        raise SmokeError(f"{args.message} has no `protection`. Others: {', '.join(protections)}")
+    protection = protections[args.message]
+    print(f"{args.message}: {protection}")
+    try:
+        frames = [parse_bytes(x) for x in args.frames]
+    except ValueError as error:
+        raise SmokeError(str(error)) from error
+    reasons = [protection.wrong(x) for x in frames]
+    for frame, reason in zip(frames, reasons, strict=True):
+        counter = (
+            f"right, counter {protection.counter_of(frame)}" if protection.counter else "right"
+        )
+        print(f"  {frame.hex(' ').upper()}: {reason or counter}")
+    if not any(reasons):
+        return 0
+    if found := fitting(protection, frames):
+        print("These settings fit" + (":" if len(frames) > 2 else ". Take more frames to be sure:"))
+        print("\n".join(f"  {x}" for x in found))
+    return 1
 
 
 def _run(args) -> int:

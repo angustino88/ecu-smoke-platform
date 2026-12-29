@@ -40,11 +40,13 @@ Stops a message that the ECU receives, or sends it with an error
 | `bus` | string |  | Name of the bus. Empty: the first one |
 | `message` | string | yes |  |
 | `action` | `start`, `stop`, `corrupt` | yes |  |
-| `error` | `checksum`, `counter`, `length` |  |  |
+| `error` | `checksum`, `counter`, `counter_jump`, `data_id`, `length`, `length_field` |  | `counter`: it stands still. `counter_jump`: it leaves out values. `data_id`: that of another message. `length`: one byte too short. `length_field`: wrong E2E length |
+| `frames` | integer |  | So many wrong frames, then right ones again. The step ends after the last wrong one. Empty: wrong until the next `start` |
+| `jump` | integer |  | How far `counter_jump` goes. Empty: half of the range |
 
 ## `can.protection`
 
-Checks counter and checksum of a message
+Checks the end-to-end protection of a message: checksum, counter, data ID and length
 
 | Field | Value | Needed | Notes |
 |---|---|---|---|

@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from pydantic import Field
 
-from ecu_smoke.spec.models import Model, ProjectBus
+from ecu_smoke.spec.models import Model, OwnProfile, ProjectBus
 from ecu_smoke.spec.types import CanId, Did, Dtc, Duration, HexBytes
 
 
@@ -27,6 +27,7 @@ class Received(Model):
     first_timeout: Duration
     substitute: float
     invalid_raw: int | None = None
+    max_delta_counter: int = Field(3, ge=1, description="How far the counter may go at once")
     dtc: Dtc | None = None
 
 
@@ -73,6 +74,7 @@ class EcuConfig(Model):
     name: str
     bus: str = "body"
     network: ProjectBus
+    e2e_profiles: dict[str, OwnProfile] = {}
     wiring: Wiring = Wiring()
     request_id: CanId
     response_id: CanId
@@ -102,7 +104,8 @@ class EcuConfig(Model):
 
 type Defect = Literal[
     "slow-cycle", "wrong-checksum", "ignores-timeout", "accepts-wrong-checksum",
-    "no-bus-off-recovery", "never-sleeps", "no-debounce", "loses-dtcs", "no-reaction",
+    "accepts-wrong-counter", "no-bus-off-recovery", "never-sleeps", "no-debounce", "loses-dtcs",
+    "no-reaction",
     "ignores-conditions", "no-ageing", "no-displacement", "no-session-timeout",
     "write-without-security", "keeps-security", "answers-functional", "high-current",
     "resets", "stuck-output", "wrong-identifier-length", "no-lock-time", "ignores-invalid",

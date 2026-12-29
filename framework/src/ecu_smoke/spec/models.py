@@ -5,7 +5,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
-from ecu_smoke.spec.types import CanId, Did, Dtc, Duration
+from ecu_smoke.spec.types import CanId, DataId, Did, Dtc, Duration
 
 # `- power.on` is the same as `- power.on: {}`
 RawStep = Annotated[
@@ -115,13 +115,46 @@ class Pipeline(Model):
 # ---- Project
 
 
-class Protection(Model):
-    """Counter and checksum in a message, see can/protection.py."""
+type Numbers = int | list[int]
 
-    profile: str = "e2e-p01"
-    data_id: int
-    counter: str
-    checksum: str
+
+class OwnProfile(Model):
+    """A protection that is not from AUTOSAR, see docs/e2e.md. Without `formula` and `python` it is
+    only a counter."""
+
+    about: str = ""
+    formula: str | None = Field(None, description="crc8(0x1D, 0xFF, 0xFF, DataID, data)")
+    python: str | None = Field(None, description="file.py:function, called with (data, values)")
+    counter_min: int = Field(0, ge=0)
+    counter_max: int | None = Field(None, description="Empty: the highest value of the signal")
+
+    @model_validator(mode="after")
+    def _one(self) -> OwnProfile:
+        if self.formula and self.python:
+            raise ValueError("needs either formula or python")
+        return self
+
+
+class Protection(Model):
+    """Counter, checksum and data ID in a message, see docs/e2e.md."""
+
+    profile: str = Field("e2e-p01", description="Of AUTOSAR, or a name from `e2e_profiles`")
+    data_id: DataId | None = None
+    data_ids: list[DataId] | None = Field(None, description="Profiles 2 and 22: 16 numbers")
+    data_id_mode: Literal["both", "alternating", "low", "nibble"] = Field(
+        "both", description="Profiles 1 and 11: which part of the data ID is in the checksum"
+    )
+    counter: str | None = Field(None, description="Signal. Empty: the place of the profile")
+    checksum: str | None = Field(None, description="Signal. Empty: the place of the profile")
+    first_byte: int = Field(0, ge=0, description="First protected byte")
+    last_byte: int | None = Field(None, ge=0, description="Empty: the last one of the message")
+    offset: int = Field(0, ge=0, description="AUTOSAR: bits from there to the header")
+    source_id: Annotated[DataId, Field(le=0xFFFFFFF)] | None = Field(
+        None, description="Profiles with an m"
+    )
+    message_type: Literal["request", "response"] | None = None
+    message_result: Literal["ok", "error"] | None = None
+    values: dict[str, Numbers] = Field({}, description="What the own profile needs to know")
 
 
 class ProjectBus(Model):
@@ -210,6 +243,9 @@ class Project(Model):
     components: list[str] | None = Field(None, description="Only these. Empty: all")
     build: dict[str, Any] = Field({}, description="Data of the build, such as sw_version and elf")
     buses: dict[str, ProjectBus] = {}
+    e2e_profiles: dict[str, OwnProfile] = Field(
+        {}, description="Checksums and counters that are not from AUTOSAR"
+    )
     uds: UdsConfig | None = None
     values: dict[str, Any] = {}
     lists: dict[str, list[dict[str, Any]] | ListSource] = {}

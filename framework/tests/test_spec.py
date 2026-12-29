@@ -1,6 +1,6 @@
 import pytest
 
-from ecu_smoke.can.protection import e2e_p01
+from ecu_smoke.can.crc import CRC8_P01
 from ecu_smoke.errors import NotSetUp, SpecError
 from ecu_smoke.report.spec import specification, step_reference
 from ecu_smoke.spec.types import parse_count, parse_duration
@@ -37,8 +37,8 @@ def test_placeholders():
 
 def test_checksum_has_the_values_that_autosar_publishes():
     """PRS E2E protocol R24-11, tables 6.6 and 6.7"""
-    assert e2e_p01(0x123, bytes(7)) == 0xCC
-    assert e2e_p01(0x123, b"\x01" + bytes(6)) == 0x91
+    assert CRC8_P01(bytes([0x23, 1]) + bytes(7)) == 0xCC
+    assert CRC8_P01(bytes([0x23, 1, 1]) + bytes(6)) == 0x91
 
 
 def _plan(files, step):

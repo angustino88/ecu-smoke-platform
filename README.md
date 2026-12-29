@@ -16,7 +16,7 @@ web page. Agents on the bench PCs run them.
 | Guide | For |
 |---|---|
 | [web.md](docs/web.md) | People who test |
-| [writing-tests.md](docs/writing-tests.md), [steps.md](docs/steps.md) | People who write tests |
+| [writing-tests.md](docs/writing-tests.md), [steps.md](docs/steps.md), [e2e.md](docs/e2e.md) | People who write tests |
 | [server.md](docs/server.md), [bench-setup.md](docs/bench-setup.md) | People who run the server or a bench |
 | [architecture.md](docs/architecture.md), [extending.md](docs/extending.md) | Developers |
 
@@ -66,6 +66,7 @@ ecu-smoke run -t platform -p project.yaml -b bench.yaml --level smoke
 | `validate` | Checks all files and names what is missing, without a bench |
 | `check` | Connects to each device and asks who it is |
 | `spec` | Writes the test specification from the test files |
+| `e2e` | Lists the E2E profiles, or checks the protection of a project with frames from a log |
 | `steps` | Lists all steps. `--markdown` writes `docs/steps.md` |
 | `schema` | JSON schema of the files, for the help in an editor |
 

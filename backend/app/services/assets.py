@@ -11,8 +11,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from ecu_smoke.can.database import Database
-from ecu_smoke.engine.plan import Planner, capabilities, load_databases
+from ecu_smoke.can.database import Database, load_databases
+from ecu_smoke.engine.plan import Planner, capabilities
 from ecu_smoke.errors import SmokeError
 from ecu_smoke.spec.files import load_bench, load_project, load_tests, read_yaml
 from ecu_smoke.spec.models import BenchConfig, Project, TestFile

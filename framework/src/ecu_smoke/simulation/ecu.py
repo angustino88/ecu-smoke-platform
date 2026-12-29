@@ -8,8 +8,7 @@ import can
 import isotp
 
 from ecu_smoke.can.database import Database, decode
-from ecu_smoke.can.protection import PROFILES
-from ecu_smoke.errors import CheckFailed
+from ecu_smoke.can.protection import Error
 from ecu_smoke.simulation.config import EcuConfig, Received
 from ecu_smoke.simulation.diagnostics import UdsServer
 from ecu_smoke.simulation.memory import FaultMemory
@@ -30,7 +29,9 @@ class _Input:
 class SimulatedEcu:
     def __init__(self, config: EcuConfig, folder: Path, channel: str) -> None:
         self.config = config
-        self.database = Database(config.network, folder / config.network.database)
+        self.database = Database(
+            config.network, folder / config.network.database, config.e2e_profiles, folder
+        )
         self.defects: set[str] = set()
         self.memory = FaultMemory(config.monitors, config.memory_size, self.defects)
         self.stored: dict[int, bytes] = {}  # written identifiers, kept without power
@@ -154,24 +155,29 @@ class SimulatedEcu:
     def _take(self, name: str, item: _Input, data: bytes, now: float) -> None:
         definition = self.database.message(name)
         config = item.config
-        protection = self.config.network.protection.get(name)
         if len(data) != definition.length:
             return
         raw = decode(definition, data, scaling=False)
-        if protection and not self.broken("accepts-wrong-checksum"):
-            counter, item.counter = item.counter, raw[protection.counter]
-            try:
-                self.database.verify(definition, [data])
-            except CheckFailed:
-                return
-            if counter == item.counter:
-                return
+        if not self._accepts(name, item, data):
+            return
         item.limit = now + config.timeout
         if raw[config.signal] == config.invalid_raw and not self.broken("ignores-invalid"):
             self.variables[config.variable] = config.substitute
         else:
             values = decode(definition, data)
             self.variables[config.variable] = values[config.signal]
+
+    def _accepts(self, name: str, item: _Input, data: bytes) -> bool:
+        """What the E2E library of an ECU does"""
+        protection = self.database.protection.get(name)
+        if not protection:
+            return True
+        if protection.wrong(data) and not self.broken("accepts-wrong-checksum"):
+            return False
+        before, item.counter = item.counter, protection.counter_of(data)
+        if not protection.counter or before is None or self.broken("accepts-wrong-counter"):
+            return True
+        return 1 <= protection.distance(before, item.counter) <= item.config.max_delta_counter
 
     def _supervise(self, name: str, item: _Input, now: float, elapsed: float) -> None:
         late = now > item.limit and not self.broken("ignores-timeout")
@@ -215,19 +221,17 @@ class SimulatedEcu:
             values = self.database.initial(definition)
             for sent in self.config.sent.get(name, []):
                 values[sent.signal] = self.variables[sent.variable]
-            protection = self.config.network.protection.get(name)
-            if protection:
-                counter = self._counters.get(name, 0)
-                top = PROFILES[protection.profile].counter_max
-                self._counters[name] = 0 if counter >= top else counter + 1
-                values[protection.counter] = counter
             data = definition.encode(values, strict=False)
-            if protection and not self.broken("wrong-checksum"):
-                data = self.database.protect(definition, data)
-            self._transmit(definition.frame_id, data)
+            if protection := self.database.protection.get(name):
+                counter = self._counters[name] = protection.next(self._counters.get(name))
+                error: Error | None = "checksum" if self.broken("wrong-checksum") else None
+                data = protection.protect(data, counter, error)
+            self._transmit(definition.frame_id, data, definition.is_fd)
 
-    def _transmit(self, can_id: int, data: bytes) -> None:
-        self._bus.send(can.Message(arbitration_id=can_id, data=data, is_extended_id=False))
+    def _transmit(self, can_id: int, data: bytes, fd: bool = False) -> None:
+        self._bus.send(
+            can.Message(arbitration_id=can_id, data=data, is_extended_id=False, is_fd=fd)
+        )
 
     # ---- Faults
 

@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 from pydantic import ValidationError
 
-from ecu_smoke.can.database import Database
+from ecu_smoke.can.database import Database, load_databases
 from ecu_smoke.errors import NotSetUp, SpecError
 from ecu_smoke.spec.files import TestSet, problems
 from ecu_smoke.spec.models import BenchConfig, ListSource, Pipeline, Project, Stage, TestCase
@@ -97,10 +97,6 @@ def capabilities(bench: BenchConfig) -> set[str]:
     return found
 
 
-def load_databases(project: Project) -> dict[str, Database]:
-    return {name: Database(bus, project.path(bus.database)) for name, bus in project.buses.items()}
-
-
 @dataclass
 class PlannedStage:
     stage: Stage
@@ -149,7 +145,7 @@ class Planner:
             for m in messages
             if m.cycle_time
             and m.name not in source.leave_out
-            and (not source.protected or m.name in database.config.protection)
+            and (not source.protected or m.name in database.protection)
         ]
 
     # ---- Tests

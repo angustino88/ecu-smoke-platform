@@ -8,6 +8,10 @@
 - Evidence of a failure: supply and the last messages on the buses at this moment
 - `junit.xml`, `measurements.csv` and `run.log` next to the report. New report with charts
 - `ecu-smoke run --repeat 20` finds unstable tests
+- End-to-end protection: all profiles of AUTOSAR R25-11 (1, 2, 4, 5, 6, 7, 8, 11, 22, 44, 76 and those with an
+  `m`), usual checksums, and own ones with a formula or a Python function, see `docs/e2e.md`
+- `can.message` can also send a wrong data ID, a counter that jumps, a wrong E2E length, and exactly so many wrong frames
+- `ecu-smoke e2e` checks the settings with frames from a log and proposes others that fit
 - Tests have an owner and tags. `ecu-smoke run … tag:lamp` chooses them
 
 **Server**
@@ -27,7 +31,8 @@
 - Light and dark, phone size, everything with the keyboard, checked for WCAG 2.2 AA
 - Real addresses instead of `#`. Old links to a page with `#` open the overview
 
-**Update:** `docker compose up --build -d` changes the database by itself. Update the agents too.
+**Update:** Own checksums move from `PROFILES` in Python into `e2e_profiles` of the project file.
+`docker compose up --build -d` changes the database by itself. Update the agents too.
 
 ## 0.1.0
 
