@@ -2,13 +2,28 @@
 
 | Page | What you do there |
 |---|---|
-| **Runs** | Start a run, watch it step by step, cancel it, answer its questions, open the report and the bus log |
-| **Pipelines** | Say what happens in which order, and when it starts by itself |
-| **Tests** | Look at all tests in words. Write own tests, check them, try them on a bench |
+| **Overview** | See if the software gets better or worse: pass rate, each run, tests that fail most, unstable tests, slow tests, causes of failures |
+| **Runs** | Find a run, start one, watch it step by step, cancel it, answer its questions |
+| **History** | Results of each test over the last runs, as a table of tests and runs |
+| **Requirements** | Which test checks which requirement, and its newest result |
+| **Tests** | Look at all tests in words. Write own tests, check them, try them on a bench. See the history and the measured values of a test |
 | **Project data** | Fill in what the tests need: variables, limits, DTCs. Switch a test off with a reason |
+| **Pipelines** | Say what happens in which order, and when it starts by itself |
 | **Builds** | Upload the ELF, HEX, BIN or IMG files of a software version |
-| **History** | Results of each test over the last runs. Find tests that change with the same build |
 | **Benches** | See who is online, check devices, book or block a bench, set up an agent |
+| **Settings** | Administrators: load the tests from Git, give roles, read the log |
+
+The address of a page has everything that you have chosen: filters, tab, test. So copy it to show somebody the same.
+
+| Key | |
+|---|---|
+| `Ctrl K` or `/` | Search pages, tests, pipelines, builds and runs. A number opens the run |
+| `F`, `J`, `K` | In a run: next failure, next test, test before |
+| `R` | Review the failure |
+| `?` | All keys |
+| `Ctrl S` | Save a test, a pipeline or the project data |
+
+The menu of your name has the theme (light, dark, or as the computer), all keys, and sign-out.
 
 ## First run
 
@@ -18,6 +33,30 @@
    before them with the step `flash.run`. **Check** finds mistakes, **Save** keeps it.
 4. **Run.** Choose the build and the bench.
 
+## A run has failed
+
+1. The page of the run opens at the first failure. **Compared with** says what is new: *New failure*, *Still failing*
+   or *Fixed*. Choose another run to compare with.
+2. Read the reason. **Steps** has each step with its measured values, limits and curves. **Bench at the failure** has the supply
+   and the last messages on the bus. **History** says if the test has failed before.
+3. **Review** says why it has failed. The result does not change, but your team knows what is open:
+
+| Cause | For |
+|---|---|
+| Software of the ECU | A real defect of the build. Add the ticket |
+| Test or its data | The test is wrong, or the project data is |
+| Bench | Wiring, supply, tools or the network |
+| No problem | Known and accepted |
+
+One review can cover several tests with the same cause. When a test fails again with the same reason, the page shows the
+review of the last time, and you can use it again.
+
+4. **Run again → Only the failed tests** says if the failure comes back.
+
+**Measured values** has all numbers of the run next to those of the run before. A value close to its limit is a warning,
+although the test has passed. **CSV** opens them in Excel. **Files** has the report, `junit.xml`, the log and the bus logs
+(BLF, for CANoe or CANalyzer).
+
 ## Pipelines
 
 A pipeline has stages, and a stage has steps. A stage runs after success, only after a failure, or always, for
@@ -26,10 +65,10 @@ example to switch the power off.
 | Step | For |
 |---|---|
 | `flash.run` | Flash the build with a profile of the project: TRACE32, a program, or a remote computer |
-| `suite.run` | Run the smoke or all tests. `only` takes components or IDs: `COM, DIAG-003` |
+| `suite.run` | Run the smoke or all tests. `only` takes components, IDs or tags: `COM, DIAG-003, tag:lamp` |
 | `user.confirm` | Ask a person: *Is the harness connected?* Every page shows the question. **No** stops the stage |
 | `cmd.run` | A program that the project file allows |
-| All others | Power, CAN, UDS, variables, relays. See `steps.md` |
+| All others | Power, CAN, UDS, variables, relays. See [steps.md](steps.md) |
 
 `${build.sw_version}`, `${build.elf}` and `${build.hex}` are the build. **Variables** of the pipeline are
 `${var.name}`, and the person who starts the run can change them.
@@ -38,11 +77,12 @@ example to switch the power off.
 
 **New test**, or **Copy as a new test** from a platform test. The ID starts with the component:
 `COM-LAMP-001`. The form offers the messages and signals of the CAN database, and the variables of the newest
-ELF file. The tab **YAML** shows the same test as text.
+ELF file. Move steps with the mouse or the arrows. The tab **YAML** shows the same test as text.
 
 **Try on a bench** runs the test as it is on the page, before you save it. This does not count for the history.
+**Versions** shows who has changed what, line by line, and loads an old version.
 
 ## Fault codes from Excel
 
-In **Project data**, list `faults`: copy the cells in Excel, choose the first cell in the table and paste. Press the
+In **Project data → Lists**, list `faults`: copy the cells in Excel, choose the first cell in the table and paste. Press the
 cell in the column `inject` to say how the fault is made, and `remove` to say how it goes away.

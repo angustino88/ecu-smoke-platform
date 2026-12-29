@@ -1,76 +1,105 @@
 import { useQuery } from '@tanstack/react-query'
+import { ChevronDown, Copy, FlaskConical, History, Pencil, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
 import { call, e, get, type Run, type Step, type TestContent, type TestDetail, type TestRow } from '../api'
-import { useApp, useBenches, useCanEdit, useNames, useReload } from '../data'
-import { go, link, saved, useUnsaved } from '../router'
-import { hexed, toYaml } from '../steps/form'
+import { useApp, useBenches, useCanEdit, useNames, useReload, useSteps } from '../data'
+import { go, inProject, runPath, saved, testPath, useQueryState, useUnsaved } from '../router'
+import { hexed } from '../steps/form'
 import { StepList } from '../steps/StepList'
-import { YamlBox } from '../steps/YamlBox'
-import { Badge, Dialog, Failure, Field, Page, Time, useAction } from '../ui'
+import { Yaml } from '../steps/Yaml'
+import { Dialog, Fact, Failure, Field, IconButton, Loading, Menu, Page, Panel, SaveButton, sure, Tabs, Tag, Time, toast, useAction } from '../ui'
+import { ResultRows } from './RunTestsView'
+import { TestHistory, TestTrends } from './TestHistory'
 import { ORIGIN } from './TestsPage'
 import { Versions } from './Versions'
 
 const NEW: TestContent = { id: '', title: '', steps: [] }
 
-export function TestPage({ id, copyOf }: { id: string; copyOf?: string }) {
+/** `tests/new?copy=COM-001` is a new test with the content of another one */
+export function TestPage({ id }: { id: string }) {
   const { project } = useApp()
-  const name = copyOf ?? id
+  const [query] = useQueryState()
+  const copy = id === 'new' ? query.get('copy') : null
+  const name = copy ?? id
   const { data, error } = useQuery({ queryKey: ['test', project, name], queryFn: () => get<TestDetail>(`/projects/${e(project)}/tests/${e(name)}`), enabled: name !== 'new' })
   const [editing, setEditing] = useState(false)
   if (name === 'new') return <Editor content={NEW} version={null} />
-  if (!data) return <Failure error={error} />
-  if (copyOf) return <Editor content={{ ...data.content, id: '' }} version={null} />
+  if (!data) return error ? <Page title={name}><Failure error={error} /></Page> : <Loading rows={10} />
+  if (copy) return <Editor content={{ ...data.content, id: '' }} version={null} />
   return editing ? <Editor key={data.version} content={data.content} version={data.version} onClose={() => setEditing(false)} /> : <Detail id={id} test={data} onEdit={() => setEditing(true)} />
 }
 
 const PART: Record<string, string> = { before: 'Before the test', steps: 'Test', after: 'After the test' }
 
 function Detail({ id, test, onEdit }: { id: string; test: TestDetail; onEdit: () => void }) {
-  const { project } = useApp()
+  const { project, projects } = useApp()
   const canEdit = useCanEdit()
   const reload = useReload()
+  const [query, setQuery] = useQueryState()
   const [trying, setTrying] = useState(false)
   const [versions, setVersions] = useState(false)
-  const { busy, error, act } = useAction()
+  const { error, act } = useAction()
   const { content } = test
   const web = test.origin === 'web'
-  return <Page title={<>{id} <span className="number">{content.title}</span></>} actions={canEdit && <>
-    {web && <button onClick={() => setVersions(true)}>Versions</button>}
-    {web && <button disabled={busy} onClick={() => { if (confirm(`Delete the test ${id}?`)) void act(async () => { await call('DELETE', `/projects/${e(project)}/tests/${e(id)}`); await reload('tests'); go('tests') }) }}>Delete</button>}
-    <button onClick={() => go('tests', 'new', id)}>Copy as a new test</button>
-    <button onClick={() => setTrying(true)}>Try on a bench</button>
-    {web && <button className="main" onClick={onEdit}>Edit</button>}
+  const tab = query.get('tab') ?? 'specification'
+  const component = test.results[0]?.component
+  const remove = async () => {
+    if (!(await sure(`Delete the test ${id}?`, 'Its results in old runs stay.', 'Delete the test'))) return
+    void act(async () => { await call('DELETE', `/projects/${e(project)}/tests/${e(id)}`); await reload('tests'); toast(`${id} is deleted`); void go(inProject(project, 'tests')) })
+  }
+  return <Page crumbs={[{ title: 'Tests', to: inProject(project, 'tests') }, { title: id }]} title={content.title} about={content.objective} actions={canEdit && <>
+    <button className="button" onClick={() => setTrying(true)}><FlaskConical />Try on a bench</button>
+    {web && <button className="button main" onClick={onEdit}><Pencil />Edit</button>}
+    <Menu trigger={<button className="button">More<ChevronDown /></button>} items={[
+      { name: 'Copy as a new test', icon: <Copy />, onSelect: () => void go(`${testPath(project, 'new')}?copy=${e(id)}`) },
+      web && { name: 'Versions', icon: <History />, onSelect: () => setVersions(true) },
+      web && { name: 'Delete', icon: <Trash2 />, danger: true, onSelect: () => void remove() },
+    ]} />
   </>}>
     <Failure error={error} />
-    <dl className="facts">
-      <dt>From</dt><dd>{ORIGIN[test.origin]}{web && <>, version {test.version}, {test.changed_by}, <Time at={test.changed_at} /></>}</dd>
-      <dt>Level</dt><dd>{content.level === 'smoke' ? 'Smoke' : 'Full'}</dd>
-      {content.for_each && <><dt>One result for each row of</dt><dd><a href={link('data')}>{content.for_each}</a></dd></>}
-      {content.references?.length ? <><dt>References</dt><dd>{content.references.join(', ')}</dd></> : null}
-    </dl>
-    {content.objective && <p className="objective">{content.objective}</p>}
-    <table className="specification">
-      <thead><tr><th>Step</th><th>Action</th><th>Expected result</th></tr></thead>
-      <tbody>{test.specification.map((row, index) => <SpecificationRow key={index} row={row} heading={row.part !== test.specification[index - 1]?.part} />)}</tbody>
-    </table>
-    {content.data && Object.keys(content.data).length > 0 && <><h2>Project data that it uses</h2>
-      <dl className="data-used">{Object.entries(content.data).map(([name, about]) => <div key={name}><dt><a href={link('data')}><code>{name}</code></a></dt><dd>{about}</dd></div>)}</dl></>}
-    <h2>In this project</h2>
-    <Results rows={test.results} />
-    <details><summary>As YAML</summary><pre>{toYaml(content)}</pre></details>
+    <Panel><dl className="facts">
+      <Fact name="ID"><code>{id}</code></Fact>
+      {component && <Fact name="Component">{projects.platform.components?.[component] ?? component}</Fact>}
+      <Fact name="Level">{content.level === 'smoke' ? 'Smoke' : 'Full'}</Fact>
+      <Fact name="From">{ORIGIN[test.origin]}{web && <span className="soft">, version {test.version}, {test.changed_by}, <Time at={test.changed_at} /></span>}</Fact>
+      {content.owner && <Fact name="Owner">{content.owner}</Fact>}
+      {content.for_each && <Fact name="One result for each row of"><a href={inProject(project, 'data')}>{content.for_each}</a></Fact>}
+      {content.references?.length ? <Fact name="References">{content.references.map((r) => <span key={r}><a href={`${inProject(project, 'coverage')}?q=${e(r)}`}>{r}</a> </span>)}</Fact> : null}
+      {content.tags?.length ? <Fact name="Tags"><span className="row">{content.tags.map((t) => <Tag key={t}>{t}</Tag>)}</span></Fact> : null}
+    </dl></Panel>
+    <Tabs value={tab} onChange={(next) => setQuery({ tab: next === 'specification' ? null : next })} items={[
+      { key: 'specification', title: 'Specification' }, { key: 'history', title: 'History' }, { key: 'values', title: 'Measured values' }, { key: 'yaml', title: 'YAML' },
+    ]}>
+      {tab === 'history' ? <Panel><TestHistory project={project} test={id} /></Panel>
+        : tab === 'values' ? <TestTrends project={project} test={id} rows={test.results.map((r) => r.row)} />
+        : tab === 'yaml' ? <Yaml label="Test as YAML" value={content} readOnly />
+        : <Specification test={test} />}
+    </Tabs>
     {trying && <TryDialog test={content} onClose={() => setTrying(false)} />}
     {versions && <Versions kind="test" project={project} name={id} onClose={() => setVersions(false)} onUse={() => { setVersions(false); onEdit() }} />}
   </Page>
 }
 
+function Specification({ test }: { test: TestDetail }) {
+  const { project } = useApp()
+  const { content } = test
+  return <div className="stack">
+    {content.precondition && <p className="note">Precondition: {content.precondition}</p>}
+    <Panel title="Steps" flush><div className="scroll"><table aria-label="Steps">
+      <thead><tr><th>Step</th><th>Action</th><th>Expected result</th></tr></thead>
+      <tbody className="steps-done">{test.specification.map((row, index) => <SpecificationRow key={index} row={row} heading={row.part !== test.specification[index - 1]?.part} />)}</tbody>
+    </table></div></Panel>
+    <Panel title="In this project" about="What runs with the project data of today" flush><ResultRows rows={test.results} /></Panel>
+    {content.data && Object.keys(content.data).length > 0 && <Panel title="Project data that it uses" flush><table aria-label="Project data"><tbody>
+      {Object.entries(content.data).map(([name, about]) => <tr key={name}><td><a href={inProject(project, 'data')}><code>{name}</code></a></td><td className="wide">{about}</td></tr>)}
+    </tbody></table></Panel>}
+  </div>
+}
+
 const SpecificationRow = ({ row, heading }: { row: TestDetail['specification'][number]; heading: boolean }) => <>
   {heading && <tr className="phase"><th colSpan={3}>{PART[row.part]}</th></tr>}
-  <tr><td>{row.place}</td><td style={{ paddingLeft: (row.place.split('.').length - 1) * 20 + 8 }}>{row.action}</td><td>{row.expected}</td></tr>
+  <tr><td className="num soft">{row.place}</td><td style={{ paddingLeft: (row.place.split('.').length - 1) * 20 + 12 }}>{row.action}</td><td>{row.expected}</td></tr>
 </>
-
-export const Results = ({ rows }: { rows: TestRow[] }) => (
-  <table><tbody>{rows.map((r) => <tr key={r.key}><td><Badge state={r.status} /></td><td>{r.key}</td><td className="wide">{r.reason || r.title}</td></tr>)}</tbody></table>
-)
 
 export function TryDialog({ test, onClose }: { test: TestContent; onClose: () => void }) {
   const { project } = useApp()
@@ -81,11 +110,11 @@ export function TryDialog({ test, onClose }: { test: TestContent; onClose: () =>
   if (!benches) return null
   const chosen = bench || benches.find((b) => b.online)?.name || benches[0]?.name || ''
   return <Dialog title={`Try ${test.id || 'this test'}`} onClose={onClose}>
-    <form onSubmit={(event) => { event.preventDefault(); void act(async () => { const run = await call<Run>('POST', '/runs', { kind: 'try', project, bench: chosen, test }); await reload('runs'); onClose(); window.open(link('runs', run.id), '_blank') }) }}>
-      <p className="hint">Only this test runs, also if it is not saved yet. The result opens in a new tab and does not count for the history.</p>
+    <form onSubmit={(event) => { event.preventDefault(); void act(async () => { const run = await call<Run>('POST', '/runs', { kind: 'try', project, bench: chosen, test }); await reload('runs'); onClose(); window.open(runPath(run.id), '_blank') }) }}>
+      <p className="soft">Only this test runs, also if it is not saved yet. The result opens in a new tab and does not count for the history.</p>
       <Field label="Bench"><select value={chosen} onChange={(event) => setBench(event.target.value)}>{benches.map((b) => <option key={b.name} value={b.name}>{b.name}{b.online ? '' : ' (offline)'}</option>)}</select></Field>
       <Failure error={error} />
-      <footer><button type="button" onClick={onClose}>Cancel</button><button className="main" disabled={busy}>Start</button></footer>
+      <footer><button type="button" className="button" onClick={onClose}>Cancel</button><button className="button main" disabled={busy}>Start</button></footer>
     </form>
   </Dialog>
 }
@@ -93,6 +122,7 @@ export function TryDialog({ test, onClose }: { test: TestContent; onClose: () =>
 function Editor({ content: start, version, onClose }: { content: TestContent; version: number | null; onClose?: () => void }) {
   const { project } = useApp()
   const names = useNames(project).data
+  const infos = useSteps().data
   const reload = useReload()
   const [content, setContent] = useState<TestContent>(() => hexed(start))
   const [changed, setChanged] = useState(false)
@@ -108,31 +138,53 @@ function Editor({ content: start, version, onClose }: { content: TestContent; ve
     saved()
     await reload('tests', 'test', 'names', 'data')
     onClose?.()
-    go('tests', content.id)
+    toast(`${content.id} is saved`)
+    void go(testPath(project, content.id))
   })
   const steps = (name: 'setup' | 'steps' | 'teardown') => <StepList steps={(content[name] as Step[] | undefined) ?? []} onChange={(value) => set({ [name]: value })} />
-  return <Page title={version === null ? 'New test' : start.id} actions={<>
-    {onClose && <button onClick={() => { if (!changed || confirm('Close without saving?')) onClose() }}>Close</button>}
-    <button disabled={busy} onClick={() => void act(async () => setResults(await call('POST', `/projects/${e(project)}/check`, { kind: 'test', content })))}>Check</button>
-    <button disabled={!content.id} onClick={() => setTrying(true)}>Try on a bench</button>
-    <button className="main" disabled={busy || !changed || !content.id} onClick={() => void save()}>Save</button>
-  </>}>
-    <Failure error={error} />
-    {results && <Results rows={results} />}
-    <div className="tabs" role="tablist"><button role="tab" aria-selected={!asText} onClick={() => setAsText(false)}>Form</button><button role="tab" aria-selected={asText} onClick={() => setAsText(true)}>YAML</button></div>
-    {asText ? <YamlBox label="Test as YAML" value={content} onChange={(value) => set(value)} /> : <>
-      <div className="grid">
-        {version === null && <Field label="ID" hint="Component, topic, three digits: COM-LAMP-001"><input autoFocus value={content.id} onChange={(event) => set({ id: event.target.value.toUpperCase() })} /></Field>}
-        <Field label="Title"><input value={content.title} onChange={(event) => set({ title: event.target.value })} /></Field>
-        <Field label="Level" hint="Smoke: the short run after each build"><select value={content.level ?? 'full'} onChange={(event) => set({ level: event.target.value })}><option value="smoke">Smoke</option><option value="full">Full</option></select></Field>
-        <Field label="One result for each row of"><select value={content.for_each ?? ''} onChange={(event) => set({ for_each: event.target.value || undefined })}><option value="">No list</option>{names?.lists.map((l) => <option key={l}>{l}</option>)}</select></Field>
-        <Field label="References"><input value={content.references?.join(', ') ?? ''} placeholder="Requirements, with a comma" onChange={(event) => set({ references: event.target.value ? event.target.value.split(/, ?/) : undefined })} /></Field>
-      </div>
-      <Field label="Why this test exists"><textarea rows={2} value={content.objective ?? ''} onChange={(event) => set({ objective: event.target.value || undefined })} /></Field>
-      <h2>Before the test</h2>{steps('setup')}
-      <h2>Test</h2>{steps('steps')}
-      <h2>After the test, also if it has failed</h2>{steps('teardown')}
+  const close = async () => { if (!changed || (await sure('Close without saving?', 'Your changes get lost.', 'Close without saving'))) onClose?.() }
+  return <Page
+    crumbs={[{ title: 'Tests', to: inProject(project, 'tests') }, ...(version === null ? [] : [{ title: start.id }])]}
+    title={version === null ? 'New test' : `Edit ${start.id}`}
+    actions={<>
+      {onClose && <button className="button" onClick={() => void close()}>Close</button>}
+      <button className="button" disabled={busy} onClick={() => void act(async () => setResults(await call('POST', `/projects/${e(project)}/check`, { kind: 'test', content })))}>Check</button>
+      <button className="button" disabled={!content.id} onClick={() => setTrying(true)}><FlaskConical />Try on a bench</button>
+      <SaveButton disabled={busy || !changed || !content.id} save={() => void save()} />
     </>}
+  >
+    <Failure error={error} />
+    {results && <Panel title="Result of the check" flush actions={<IconButton name="Close" onClick={() => setResults(null)}><X /></IconButton>}><ResultRows rows={results} /></Panel>}
+    <Tabs value={asText ? 'yaml' : 'form'} onChange={(tab) => setAsText(tab === 'yaml')} items={[{ key: 'form', title: 'Form' }, { key: 'yaml', title: 'YAML' }]}>
+      {asText ? <Yaml label="Test as YAML" value={content} words={[...(infos?.map((i) => i.name) ?? []), ...(names ? Object.keys(names.blocks) : [])]} onChange={(value: TestContent) => set(value)} /> : <div className="stack">
+        <Panel title="About the test"><div className="stack">
+          <div className="grid">
+            {version === null && <Field label="ID" hint="Component, topic, three digits: COM-LAMP-001"><input autoFocus value={content.id} onChange={(event) => set({ id: event.target.value.toUpperCase() })} /></Field>}
+            <Field label="Title"><input value={content.title} onChange={(event) => set({ title: event.target.value })} /></Field>
+            <Field label="Level" hint="Smoke: the short run after each build"><select value={content.level ?? 'full'} onChange={(event) => set({ level: event.target.value })}><option value="smoke">Smoke</option><option value="full">Full</option></select></Field>
+            <Field label="One result for each row of"><select value={content.for_each ?? ''} onChange={(event) => set({ for_each: event.target.value || undefined })}><option value="">No list</option>{names?.lists.map((l) => <option key={l}>{l}</option>)}</select></Field>
+            <Field label="References" hint="Requirements, with a comma"><Words value={content.references} onChange={(references) => set({ references })} /></Field>
+            <Field label="Owner" hint="Who knows this test"><input value={content.owner ?? ''} onChange={(event) => set({ owner: event.target.value || undefined })} /></Field>
+            <Field label="Tags" hint="Small letters, with a comma: nightly, power"><Words value={content.tags} onChange={(tags) => set({ tags })} /></Field>
+          </div>
+          <Field label="Why this test exists"><textarea rows={2} value={content.objective ?? ''} onChange={(event) => set({ objective: event.target.value || undefined })} /></Field>
+        </div></Panel>
+        <Panel title="Before the test" about="If this fails, the result is Error and not Failed">{steps('setup')}</Panel>
+        <Panel title="Test">{steps('steps')}</Panel>
+        <Panel title="After the test" about="Also if the test has failed">{steps('teardown')}</Panel>
+      </div>}
+    </Tabs>
     {trying && <TryDialog test={content} onClose={() => setTrying(false)} />}
   </Page>
+}
+
+/** Words with a comma between them. They are read when the person leaves the field. */
+function Words({ value, onChange }: { value?: string[]; onChange: (value: string[] | undefined) => void }) {
+  const [draft, setDraft] = useState<string | null>(null)
+  return <input value={draft ?? value?.join(', ') ?? ''} onChange={(event) => setDraft(event.target.value)} onBlur={() => {
+    if (draft === null) return
+    const words = draft.split(',').map((w) => w.trim()).filter(Boolean)
+    onChange(words.length ? words : undefined)
+    setDraft(null)
+  }} />
 }

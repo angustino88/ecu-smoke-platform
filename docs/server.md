@@ -37,6 +37,7 @@ in with any name and role. The server refuses to start with both kinds of login.
 | `BIND_ADDRESS`, `PORT`, `HTTPS_PORT` | `127.0.0.1`, 8080, 8443 | `0.0.0.0` lets other PCs reach the server |
 | `CERTS_PATH` | | Folder with `server.crt` and `server.key`. The server then only speaks HTTPS |
 | `DATA_PATH` | volume `data` | Builds, reports and bus logs |
+| `LOG_JSON` | false | One JSON object for each line of the log, after the few lines of the start |
 | `KEEP_DAYS` | 180 | Then files and steps of a run are deleted. The result and the history stay |
 | `LOST_AFTER_MINUTES` | 10 | Without contact, a run is given up and its bench is blocked |
 
@@ -51,7 +52,7 @@ except on `localhost`.
 | Role | Can |
 |---|---|
 | Viewer | Look at everything |
-| Tester | Also start and cancel runs, answer questions, edit tests, pipelines and project data, upload builds, book and block benches |
+| Tester | Also start and cancel runs, answer questions, review failures, edit tests, pipelines and project data, upload builds, book and block benches |
 | Administrator | Also set up agents, give roles, load the assets, and use the step `remote.run` on the web page |
 
 ## How a run gets to a bench
@@ -85,6 +86,26 @@ Nothing starts again by itself after an error, because the ECU can be half flash
 
 What can damage hardware or run programs stays in Git, where a second person reviews it. The page keeps every
 version of what people edit.
+
+## Monitoring
+
+| Address | Answer |
+|---|---|
+| `/api/health` | 200 when the server process runs |
+| `/api/ready` | 200 when it also reaches the database. For a load balancer |
+| `/api/metrics` | Numbers for Prometheus. Only in the network of the containers: `http://backend:8000/api/metrics` |
+
+These numbers are worth an alarm:
+
+| Name | Alarm when |
+|---|---|
+| `smoke_bench_online{bench}` | 0 for longer than a restart of the PC takes |
+| `smoke_bench_blocked{bench}` | 1: nothing runs there until somebody has looked |
+| `smoke_queue_oldest_seconds` | Longer than your longest run |
+| `smoke_schedules_broken` | Above 0: a time could not start its pipeline |
+
+Every answer has a number in the header `X-Request-ID`. When the server makes a mistake, the page shows this number,
+and the log has it too: `docker compose logs backend | grep -A 40 <number>`.
 
 ## Backup
 

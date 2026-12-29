@@ -23,9 +23,48 @@ export interface Run {
   started_at: string | null; finished_at: string | null; last_contact: string | null; canceled_by: string | null
   verdict: Verdict | null; reason: string; counts: Partial<Record<Verdict, number>>; files: Record<string, number>
 }
+export interface RunList { items: (Run & { unreviewed: number })[]; total: number }
 export interface RunEvent { number: number; kind: string; at: string; data: Record<string, unknown> }
 export interface Question { run: number; name: string; message: string; until: string; title?: string; bench?: string }
 export interface EventPage { run: Run; events: RunEvent[]; more: boolean; questions: Question[] }
+
+export interface Measurement {
+  name: string; value: number; unit: string; low: number | null; high: number | null
+  verdict: 'passed' | 'failed' | 'info'; samples?: [seconds: number, value: number][]
+}
+export interface TraceLine { time: number; bus: string; direction: string; id: number; name: string; data: string; signals: Record<string, unknown> }
+/** What the bench looked like at the first failure */
+export interface Evidence {
+  supply?: { rail: string; voltage?: number; current?: number; problem?: string }[]
+  trace?: TraceLine[]
+  [other: string]: unknown
+}
+
+export type Cause = 'software' | 'test' | 'bench' | 'none'
+export interface Review { cause: Cause; comment: string; ticket: string; who: string; at: string }
+export interface RunTest {
+  id: number; key: string; test: string; row: string; component: string; title: string
+  verdict: Verdict; reason: string; duration: number
+  before: Verdict | null; duration_before: number | null; change: '' | 'new failure' | 'fixed' | 'still failing'
+  cause: Cause | null; reviews: Review[]; known: (Review & { run: number }) | null
+}
+export interface RunTests { against: { id: number; build: string } | null; tests: RunTest[]; missing: string[] }
+export interface RunMeasurement extends Measurement { test: string; before: number | null }
+export interface TestStatistics {
+  key: string; test: string; title: string; runs: number; failures: number; changes: number; duration: number; verdict: Verdict; last_run: number
+}
+export interface Overview {
+  runs: { id: number; title: string; build: string; bench: string | null; verdict: Verdict; counts: Run['counts']; at: string; duration: number }[]
+  pass_rate: number | null; pass_rate_before: number | null; runs_before: number; duration: number | null; open: number
+  causes: Partial<Record<Cause | 'open', number>>
+  failing: TestStatistics[]; unstable: TestStatistics[]; slow: TestStatistics[]
+  benches: { name: string; busy: number }[]
+}
+export interface PastResult { run: number; at: string; build: string; bench: string | null; row: string; verdict: Verdict; reason: string; duration: number; cause: Cause | null }
+export interface TrendPoint { run: number; at: string; build: string; bench: string | null; value: number; low: number | null; high: number | null; verdict: Measurement['verdict'] }
+export interface Trend { name: string; unit: string; points: TrendPoint[] }
+export interface CoveredTest { id: string; title: string; component: string; verdict: Verdict | null; run: number | null }
+export interface Coverage { references: { name: string; tests: CoveredTest[] }[]; without: CoveredTest[] }
 
 export type Step = Record<string, unknown> // one entry: name and arguments
 export interface Stage { name: string; when?: string; retries?: number; timeout?: string; steps: Step[] }
@@ -45,7 +84,7 @@ export interface TestRow {
   status: 'ready' | 'not set up' | 'skipped' | 'invalid'; reason: string; origin?: 'platform' | 'file' | 'web'
 }
 export interface TestContent {
-  id: string; title: string; level?: string; objective?: string; precondition?: string; references?: string[]
+  id: string; title: string; level?: string; owner?: string; tags?: string[]; objective?: string; precondition?: string; references?: string[]
   data?: Record<string, string>; for_each?: string | null; setup?: Step[]; steps: Step[]; teardown?: Step[]
   [other: string]: unknown
 }

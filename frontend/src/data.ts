@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useContext } from 'react'
-import { e, get, type Bench, type Build, type Names, type Pipeline, type Projects, type StepInfo, type User } from './api'
+import { e, get, type Bench, type Build, type Names, type Pipeline, type Projects, type RunList, type RunTests, type StepInfo, type TestRow, type User } from './api'
 
 export const App = createContext<{ user: User; project: string; projects: Projects }>(null!)
 export const useApp = () => useContext(App)
@@ -24,6 +24,18 @@ export const useNames = (project: string, search = '') =>
     queryFn: () => get<Names>(`/projects/${e(project)}/names?q=${e(search)}`),
     placeholderData: (before) => before,
     staleTime: 60_000,
+  })
+
+export const useTests = (project: string) =>
+  useQuery({ queryKey: ['tests', project], queryFn: () => get<TestRow[]>(`/projects/${e(project)}/tests`), staleTime: 30_000, enabled: Boolean(project) })
+export const useRuns = (query: string) =>
+  useQuery({ queryKey: ['runs', query], queryFn: () => get<RunList>(`/runs?${query}`), refetchInterval: 3000, placeholderData: (before) => before })
+/** The results of a finished run, compared with the run before or with a chosen one */
+export const useRunTests = (id: number, against: string | null, enabled: boolean) =>
+  useQuery({
+    queryKey: ['results', id, against],
+    queryFn: () => get<RunTests>(`/runs/${id}/tests${against ? `?against=${e(against)}` : ''}`),
+    enabled, staleTime: 60_000, placeholderData: (before) => before,
   })
 
 /** Loads these lists again after a change */

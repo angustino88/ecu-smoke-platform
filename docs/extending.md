@@ -20,6 +20,7 @@ class LampExpect(Step):
 
     def run(self, ctx):
         value = ctx.bench.io(self.line).get(self.line)
+        ctx.measure(self.line, value, "V", low=self.min)
         if value < self.min:
             raise CheckFailed(f"{self.line} is {value}")
         return f"{value} V"
@@ -33,6 +34,9 @@ class LampExpect(Step):
 [project.entry-points."ecu_smoke.steps"]
 lamp = "my_package.steps"
 ```
+
+`ctx.measure` keeps the value for the report and for the trend over many runs. It takes `low`, `high`, and `samples`
+for a curve. It does not decide the result.
 
 The fields give the check of the test files, the form in the web editor and `docs/steps.md`. `text` gives the
 report and the test specification. Raise `CheckFailed` when the ECU is wrong and `BenchError` when the

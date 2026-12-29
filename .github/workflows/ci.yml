@@ -73,8 +73,17 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
+      - run: npm run lint
       - run: npm test
       - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e -- --trace retain-on-failure # every page: accessible, light and dark, on a phone
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-tests
+          path: frontend/test-results
+          if-no-files-found: ignore
 
   images:
     runs-on: ubuntu-latest

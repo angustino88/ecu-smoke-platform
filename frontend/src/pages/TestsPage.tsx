@@ -1,49 +1,49 @@
-import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
-import { e, get, type TestRow } from '../api'
-import { useApp, useCanEdit } from '../data'
-import { link } from '../router'
-import { Badge, Empty, Failure, Page } from '../ui'
+import { FlaskConical, Plus } from 'lucide-react'
+import type { TestRow } from '../api'
+import { useApp, useCanEdit, useTests } from '../data'
+import { testPath, useQueryState } from '../router'
+import { Badge, Choice, Empty, Failure, Loading, Page, Panel, SearchBox, Table, Tag } from '../ui'
 
 export const ORIGIN = { platform: 'Platform', file: 'Project file', web: 'Web page' }
 
 export function TestsPage() {
   const { project, projects } = useApp()
   const canEdit = useCanEdit()
-  const { data, error } = useQuery({ queryKey: ['tests', project], queryFn: () => get<TestRow[]>(`/projects/${e(project)}/tests`) })
-  const [search, setSearch] = useState('')
-  const [component, setComponent] = useState('')
-  const [status, setStatus] = useState('')
-  const [level, setLevel] = useState('')
+  const { data, error } = useTests(project)
+  const [query, setQuery] = useQueryState()
+  const [search, component, level, status, origin] = ['q', 'component', 'level', 'state', 'from'].map((key) => query.get(key) ?? '') as [string, string, string, string, string]
   const names = projects.platform.components ?? {}
-  const shown = data?.filter((t) =>
-    `${t.key} ${t.title}`.toLowerCase().includes(search.toLowerCase()) &&
-    (!component || t.component === component) && (!status || t.status === status) && (!level || t.level === level))
-  const count = (value: string) => data?.filter((t) => t.status === value).length ?? 0
-  return <Page title="Tests" actions={canEdit && <a className="button main" href={link('tests', 'new')}>New test</a>}>
+  const words = search.toLowerCase().split(/\s+/)
+  const fits = (t: TestRow) => words.every((w) => `${t.key} ${t.title}`.toLowerCase().includes(w)) && (!component || t.component === component) && (!level || t.level === level) && (!origin || t.origin === origin)
+  const possible = data?.filter(fits)
+  const shown = possible?.filter((t) => !status || t.status === status)
+  const count = (value: string) => possible?.filter((t) => t.status === value).length ?? 0
+  return <Page title="Tests" about="The tests of the platform and of this project. A test without its project data is not run"
+    actions={canEdit && <a className="button main" href={testPath(project, 'new')}><Plus />New test</a>}>
     <Failure error={error} />
     <div className="filters">
-      <input type="search" placeholder="Search" aria-label="Search" value={search} onChange={(event) => setSearch(event.target.value)} />
-      <select aria-label="Component" value={component} onChange={(event) => setComponent(event.target.value)}>
+      <SearchBox value={search} onChange={(q) => setQuery({ q })} placeholder="Search ID or title" />
+      <Choice label="State" value={status} onChange={(state) => setQuery({ state })} options={[
+        { key: '', title: 'All' }, { key: 'ready', title: 'Ready', count: count('ready') }, { key: 'not set up', title: 'Not set up', count: count('not set up') }, { key: 'skipped', title: 'Switched off', count: count('skipped') }, { key: 'invalid', title: 'Mistake', count: count('invalid') },
+      ]} />
+      <select aria-label="Component" value={component} onChange={(event) => setQuery({ component: event.target.value })}>
         <option value="">All components</option>
         {[...new Set(data?.map((t) => t.component))].map((c) => <option key={c} value={c}>{names[c] ? `${c}, ${names[c]}` : c}</option>)}
       </select>
-      <select aria-label="Level" value={level} onChange={(event) => setLevel(event.target.value)}><option value="">Smoke and full</option><option value="smoke">Only smoke</option><option value="full">Only full</option></select>
-      <select aria-label="State" value={status} onChange={(event) => setStatus(event.target.value)}>
-        <option value="">Every state</option>
-        <option value="ready">Ready ({count('ready')})</option><option value="not set up">Not set up ({count('not set up')})</option><option value="skipped">Switched off ({count('skipped')})</option><option value="invalid">Mistake ({count('invalid')})</option>
-      </select>
-      <span className="hint">{shown?.length} of {data?.length}</span>
+      <select aria-label="Level" value={level} onChange={(event) => setQuery({ level: event.target.value })}><option value="">Smoke and full</option><option value="smoke">Only smoke</option><option value="full">Only full</option></select>
+      <select aria-label="From" value={origin} onChange={(event) => setQuery({ from: event.target.value })}><option value="">From everywhere</option>{Object.entries(ORIGIN).map(([key, title]) => <option key={key} value={key}>{title}</option>)}</select>
+      <span className="end">{shown?.length} of {data?.length}</span>
     </div>
-    {shown && !shown.length && <Empty>No test fits.</Empty>}
-    {shown && shown.length > 0 && <table>
-      <thead><tr><th>Test</th><th>Title</th><th>Level</th><th>From</th><th>State</th></tr></thead>
-      <tbody>{shown.map((t) => (
-        <tr key={t.key}>
-          <td><a href={link('tests', t.id)}>{t.key}</a></td><td className="wide">{t.title}{t.reason && <small>{t.reason}</small>}</td>
-          <td>{t.level === 'smoke' ? 'Smoke' : 'Full'}</td><td>{ORIGIN[t.origin!]}</td><td><Badge state={t.status} /></td>
-        </tr>
-      ))}</tbody>
-    </table>}
+    <Panel flush>
+      {!shown ? !error && <Loading rows={12} /> : !shown.length ? <Empty icon={<FlaskConical />} title="No test fits">Take a filter away to see more.</Empty>
+        : <Table label="Tests" rows={shown} rowKey={(t) => t.key} href={(t) => testPath(project, t.id)} columns={[
+          { key: 'key', title: 'Test', kind: 'tight', sort: (t) => t.key, cell: (t) => <a href={testPath(project, t.id)}><code>{t.key}</code></a> },
+          { key: 'title', title: 'Title', kind: 'wide', sort: (t) => t.title, cell: (t) => <>{t.title}{t.reason && <small>{t.reason}</small>}</> },
+          { key: 'component', title: 'Component', kind: 'tight', sort: (t) => t.component, cell: (t) => names[t.component] ?? t.component },
+          { key: 'level', title: 'Level', kind: 'tight', sort: (t) => t.level, cell: (t) => (t.level === 'smoke' ? <Tag tone="busy">Smoke</Tag> : <Tag>Full</Tag>) },
+          { key: 'from', title: 'From', kind: 'tight', sort: (t) => t.origin, cell: (t) => ORIGIN[t.origin!] },
+          { key: 'state', title: 'State', kind: 'tight', sort: (t) => t.status, cell: (t) => <Badge state={t.status} /> },
+        ]} />}
+    </Panel>
   </Page>
 }

@@ -193,9 +193,24 @@ def test_numbers_for_monitoring(tester, do_run):
     assert answer.headers["x-request-id"]
 
 
+def test_a_test_in_two_stages_has_the_worse_result(tester, do_run):
+    run = do_run(_test("A-1", "failed", "too late"), _test("A-2"), _test("A-1"), _test("A-2"))
+    found = tester.get(f"/runs/{run}/tests")["tests"]
+    assert [(t["key"], t["verdict"]) for t in found] == [("A-1", "failed"), ("A-2", "passed")]
+    assert tester.get("/runs")["items"][0]["unreviewed"] == 1
+
+
 def test_reviews_only_for_failures(tester, do_run, database):
     run_id = do_run(_test("A-1"))
     with database() as s, pytest.raises(ServiceError, match="has not failed"):
         run = s.get(Run, run_id)
         ids = [t["id"] for t in tester.get(f"/runs/{run_id}/tests")["tests"]]
         results.review(s, None, run, ids, "software", "", "")
+
+
+def test_a_mistake_of_the_server_can_be_found_in_the_log(monkeypatch, caplog):
+    monkeypatch.setattr("app.main.observe.metrics", lambda *_: 1 / 0)
+    answer = TestClient(app).get("/api/metrics")
+    number = answer.headers["x-request-id"]
+    assert (answer.status_code, number in answer.json()["detail"]) == (500, True)
+    assert number in caplog.text and "ZeroDivisionError" in caplog.text

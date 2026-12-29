@@ -1,0 +1,155 @@
+import { expect, PROJECT, ready, RUN, test } from './server'
+
+test('a failed run shows the first failure, and the keys go to the next one', async ({ page }) => {
+  await page.goto(RUN)
+  const detail = page.locator('.detail')
+  await expect(detail.getByRole('heading', { level: 2 })).toHaveText('COM-001[BodyStatus]')
+  await expect(detail.locator('.reason')).toContainText('Expected a mean of 18 to 22 ms')
+  await expect(detail.getByRole('group', { name: /Curve of BodyStatus: cycle time/ })).toBeVisible()
+  await page.keyboard.press('f')
+  await expect(detail.getByRole('heading', { level: 2 })).toHaveText('COM-001[LightStatus]')
+  await expect(page).toHaveURL(/test=Smoke%2FCOM-001%5BLightStatus%5D/) // so the link can be sent to somebody
+  await page.goBack()
+  await expect(page).not.toHaveURL(/runs\/102\?test/)
+})
+
+test('review of several failures with the same cause', async ({ page, sent }) => {
+  await page.goto(RUN)
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Why has COM-001[BodyStatus] failed?' })
+  await dialog.getByRole('radio', { name: /Software of the ECU/ }).check()
+  await dialog.getByLabel('What did you find?').fill('Timer of the CAN stack')
+  await dialog.getByRole('checkbox', { name: /COM-001\[LightStatus\]/ }).check()
+  await dialog.getByRole('button', { name: 'Save for 2 tests' }).click()
+  await expect(dialog).toBeHidden()
+  const [review] = sent
+  expect(review).toMatchObject({ method: 'POST', path: '/runs/102/reviews', body: { cause: 'software', comment: 'Timer of the CAN stack', ticket: '' } })
+  expect((review!.body as { tests: number[] }).tests).toHaveLength(2)
+})
+
+test('the bench at the failure has the last messages with hexadecimal IDs', async ({ page }) => {
+  await page.goto(`${RUN}?test=Smoke%2FCOM-001%5BBodyStatus%5D`)
+  await page.getByRole('tab', { name: 'Bench at the failure' }).click()
+  const row = page.getByRole('region', { name: 'Messages on the bus' }).getByRole('row', { name: /BodyCmd/ }).first()
+  await expect(row).toContainText('210')
+})
+
+test('only the new failures', async ({ page }) => {
+  await page.goto(RUN)
+  await page.getByRole('button', { name: /new failure/ }).click()
+  await expect(page).toHaveURL(/only=new/)
+  for (const row of await page.locator('.tests .test').all()) await expect(row).toContainText('New')
+})
+
+test('the failed tests again', async ({ page, sent, answers }) => {
+  answers['POST /runs/102/again'] = { ...(answers[RUN] as object), id: 103 }
+  await page.goto(RUN)
+  await page.getByRole('button', { name: 'Run again' }).click()
+  await page.getByRole('menuitem', { name: /Only the .* failed tests/ }).click()
+  await expect.poll(() => sent).toEqual([{ method: 'POST', path: '/runs/102/again', body: { only_failed: true } }])
+})
+
+test('filters live in the address and go to the server', async ({ page }) => {
+  await page.goto(`${PROJECT}/runs`)
+  const asked = page.waitForRequest((r) => r.url().includes('verdict=failed&verdict=error') && r.url().includes('q=1.4'))
+  await page.getByRole('button', { name: 'Failed', exact: true }).click()
+  await page.getByPlaceholder('Search build, person, number').fill('1.4')
+  await asked
+  await expect(page).toHaveURL(/show=failed/)
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Failed', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: 'Clear filters' }).click()
+  await expect(page).toHaveURL(/\/runs$/)
+})
+
+test('search from everywhere with the keyboard', async ({ page }) => {
+  await page.goto(`${PROJECT}/overview`)
+  await ready(page)
+  await page.keyboard.press('Control+k')
+  await page.keyboard.type('cycle time')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('A sent message is on the bus with the correct cycle time and length')
+  await page.keyboard.press('/')
+  await page.keyboard.type('102')
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/\/runs\/102$/)
+})
+
+test('a new test from a copy: form, YAML, a mistake, save', async ({ page, sent }) => {
+  await page.goto(`${PROJECT}/tests/new?copy=COM-001`)
+  await page.getByRole('textbox', { name: /^ID/ }).fill('com-lamp-001')
+  await page.getByLabel('Tags').fill('nightly, power')
+  await page.getByRole('tab', { name: 'YAML' }).click()
+  const box = page.getByRole('textbox', { name: 'Test as YAML' })
+  await expect(box).toContainText('id: COM-LAMP-001')
+  await box.press('Control+End')
+  await page.keyboard.type('owner: Body: team')
+  await expect(page.getByRole('alert')).toContainText('The last correct text is used')
+  await page.keyboard.press('Shift+Home')
+  await page.keyboard.type('owner: Body team')
+  await expect(page.getByRole('alert')).toBeHidden()
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect.poll(() => sent.at(-1)?.path).toBe('/projects/demo/tests/COM-LAMP-001')
+  expect((sent.at(-1)!.body as { content: object }).content).toMatchObject({ id: 'COM-LAMP-001', tags: ['nightly', 'power'], owner: 'Body team' })
+})
+
+test('unsaved changes are not lost by a click', async ({ page }) => {
+  await page.goto(`${PROJECT}/pipelines/1`)
+  await page.getByLabel('Description').fill('Another text')
+  await page.getByRole('link', { name: 'Builds' }).click()
+  const question = page.getByRole('alertdialog', { name: 'Leave this page?' })
+  await question.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page.getByLabel('Description')).toHaveValue('Another text')
+  await page.getByRole('link', { name: 'Builds' }).click()
+  await question.getByRole('button', { name: 'Leave without saving' }).click()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Builds')
+})
+
+test('steps can be added, moved and copied', async ({ page, sent }) => {
+  await page.goto(`${PROJECT}/pipelines/1`)
+  await page.getByRole('button', { name: 'Add step' }).click()
+  await page.getByPlaceholder('Search steps').evaluate((field: HTMLInputElement) => { // faster than any person
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'power.set')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  })
+  await page.getByRole('button', { name: 'Move up' }).last().click()
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect.poll(() => sent.length).toBe(1)
+  const { stages } = (sent[0]!.body as { content: { stages: { steps: object[] }[] } }).content
+  expect(stages[0]!.steps.map((s) => Object.keys(s)[0])).toEqual(['power.set', 'suite.run'])
+})
+
+test('Ctrl S saves the value that is just being typed', async ({ page, sent }) => {
+  await page.goto(`${PROJECT}/data`)
+  await page.getByLabel('start_time', { exact: true }).fill('950ms')
+  await page.keyboard.press('Control+s')
+  await expect.poll(() => sent.length).toBe(1)
+  expect(JSON.stringify(sent[0]!.body)).toContain('"start_time":"950ms"')
+})
+
+test('start a run', async ({ page, sent, answers }) => {
+  answers['POST /runs'] = answers[RUN]
+  await page.goto(`${PROJECT}/overview`)
+  await page.getByRole('button', { name: 'Start a run' }).click()
+  await page.getByRole('dialog', { name: 'Start a run' }).getByRole('button', { name: 'Start' }).click()
+  await expect(page).toHaveURL(RUN)
+  expect(sent[0]).toMatchObject({ path: '/runs', body: { pipeline_id: 1, bench: null } })
+  await expect(page.getByRole('status').getByText('Run 102 has started')).toBeVisible()
+})
+
+test('the dark theme stays after loading the page again', async ({ page }) => {
+  await page.goto('/benches')
+  await page.getByRole('button', { name: /Demo Admin/ }).click()
+  await page.getByRole('menuitem', { name: 'Dark' }).click()
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+})
+
+test('a viewer cannot change anything', async ({ page, answers }) => {
+  answers['/auth/me'] = { ...(answers['/auth/me'] as object), role: 'viewer' }
+  await page.goto(RUN)
+  await expect(page.getByRole('button', { name: 'Files' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Run again|Review/ })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: 'Settings' })).toHaveCount(0)
+})

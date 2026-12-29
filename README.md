@@ -62,7 +62,7 @@ ecu-smoke run -t platform -p project.yaml -b bench.yaml --level smoke
 | Command | What it does |
 |---|---|
 | `pipeline` | Runs a pipeline file |
-| `run` | Runs tests. Writes `report.html`, `result.json` and one bus log (BLF) for each bus |
+| `run` | Runs tests. Writes `report.html`, `result.json`, `junit.xml`, `measurements.csv`, `run.log` and one bus log (BLF) for each bus. `--repeat 20` finds unstable tests |
 | `validate` | Checks all files and names what is missing, without a bench |
 | `check` | Connects to each device and asks who it is |
 | `spec` | Writes the test specification from the test files |

@@ -9,7 +9,7 @@ project, bench    ──> engine/   plan: fills in project data, checks every st
                       drivers/  debugger, power supply, IO, remote computer, programs
                       can/      one connection per bus: other ECUs, monitor, bus log
                       uds/      requests, response times, fault memory, keys
-                      report/   HTML, JSON, test specification
+                      report/   HTML, JSON, JUnit XML, CSV of the measured values, test specification
 simulation/           an ECU, a power supply and a relay module without hardware
 ```
 
@@ -31,6 +31,15 @@ way of a run from the page to the bench.
 
 Only `passed` counts as passed. The exception that a step raises decides: `CheckFailed` is failed, every
 other one is error.
+
+The verdict of a run never changes afterwards. A person can say why a test has failed (software, test, bench, no
+problem). This *review* is kept next to the verdict, with name and time.
+
+## Evidence
+
+At the first failure of a test, the runner keeps what the bench looks like at this moment: voltage and current of each
+supply, and the last 60 messages on the buses, with their decoded signals. Nothing is sent to the ECU for this, so
+looking does not change what is there.
 
 ## Rules
 
@@ -57,6 +66,7 @@ messages must be measured on the real bench before narrow limits are used.
 | Steps, planner, engine, reports, CAN, ISO-TP, UDS | Automatic tests on the simulated ECU |
 | SCPI driver and DP832 profile | Against a simulated DP832 with the commands of its manual |
 | Serial relay driver | Against a simulated module |
+| Web page | Automatic tests in Chromium with real answers of the server: work of a tester, accessibility (axe, WCAG 2.2 AA) of every page in light and dark, phone size |
 | Server, agent | Automatic tests with PostgreSQL 18, a real agent process and the simulated ECU: network loss, crash, cancel, questions |
 | TRACE32, Vector, NI-DAQmx, SSH, seed-to-key DLL | **Not yet.** Written from the documentation of their libraries |
 | Windows | Only in CI, without hardware |

@@ -19,6 +19,9 @@ tests:
 | `id` | Capital letters and three digits at the end. It never changes |
 | `component` | For the report. Empty: the first part of the ID |
 | `level` | `smoke` runs in every test, `full` only in the full one |
+| `references` | Requirements that it checks. The page **Requirements** lists them with their results |
+| `owner` | Person or team that keeps the test up to date |
+| `tags` | To choose tests: `ecu-smoke run … tag:lamp`, or `only: tag:lamp` in a pipeline |
 | `data` | Which project data the test needs, for the test specification |
 | `for_each` | Name of a list of the project. The test runs once for each row |
 | `smoke_if` | Field of a row that also puts this row into the smoke test |
@@ -48,6 +51,20 @@ in quotes.
 
 `within` is the longest time until the value must be right, and the test goes on at once when it is.
 `holds` is how long it must stay right. Do not use `wait` before a check.
+
+The checks keep every measured value with its unit and its limits: cycle times, response times, currents, variables.
+The report shows them, `measurements.csv` has them for Excel, and the page shows how they change from build to
+build. So give a check its real limits: a value that comes close to them is visible before it fails.
+
+## Is a test stable?
+
+A test that sometimes fails costs more than it finds. Repeat a new test before others use it:
+
+```
+ecu-smoke run -t tests -p project.yaml -b bench.yaml BCM-LOCK-001 --repeat 20
+```
+
+The end of the output names each test that did not have the same result every time.
 
 ## Blocks
 

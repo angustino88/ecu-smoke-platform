@@ -1,3 +1,3 @@
 """Connects a bench PC with the server. The agent always starts the conversation."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

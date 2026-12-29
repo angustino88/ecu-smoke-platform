@@ -5,6 +5,7 @@
  * proves that it started the login itself.
  */
 import { call, type AuthConfig, type User } from '../api'
+import { refresh } from '../router'
 
 const STORE = 'login'
 interface Pending { state: string; verifier: string; secret: string; returnTo: string }
@@ -18,7 +19,7 @@ const sha256 = async (text: string) =>
 
 export async function startLogin(config: AuthConfig) {
   if (!globalThis.crypto?.subtle) throw new Error('Signing in needs HTTPS. Open this page with an https:// address.')
-  const pending: Pending = { state: random(), verifier: random(), secret: random(), returnTo: location.hash }
+  const pending: Pending = { state: random(), verifier: random(), secret: random(), returnTo: location.pathname + location.search }
   sessionStorage.setItem(STORE, JSON.stringify(pending))
   const query = new URLSearchParams({
     client_id: config.client_id,
@@ -49,8 +50,8 @@ async function exchange(config: AuthConfig, answer: URLSearchParams): Promise<Us
   const stored = sessionStorage.getItem(STORE)
   sessionStorage.removeItem(STORE)
   const pending = stored ? (JSON.parse(stored) as Pending) : null
-  history.replaceState(null, '', location.pathname + (pending?.returnTo ?? ''))
-  dispatchEvent(new HashChangeEvent('hashchange'))
+  history.replaceState(null, '', pending?.returnTo ?? '/')
+  refresh()
   if (!pending || pending.state !== answer.get('state')) {
     throw new Error('This login was not started here, or it is too old. Sign in again.')
   }

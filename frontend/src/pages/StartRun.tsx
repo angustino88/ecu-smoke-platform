@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { call, type Run } from '../api'
 import { useApp, useBenches, useBuilds, usePipelines, useReload } from '../data'
-import { go } from '../router'
+import { go, runPath } from '../router'
 import { cell, show } from '../steps/form'
-import { Dialog, Empty, Failure, Field, useAction } from '../ui'
+import { Dialog, Empty, Failure, Field, toast, useAction } from '../ui'
 
 export function StartRun({ pipeline: chosen, build: chosenBuild, onClose }: { pipeline?: number; build?: number; onClose: () => void }) {
   const { project } = useApp()
@@ -26,10 +26,11 @@ export function StartRun({ pipeline: chosen, build: chosenBuild, onClose }: { pi
     const run = await call<Run>('POST', '/runs', { pipeline_id: pipeline!.id, build_id: build, bench: bench || null, variables: values })
     await reload('runs')
     onClose()
-    go('runs', run.id)
+    toast(`Run ${run.id} has started`)
+    void go(runPath(run.id))
   })
   return <Dialog title="Start a run" onClose={onClose}>
-    {!pipeline ? <Empty>This project has no pipeline yet. Make one on the page Pipelines.</Empty> : (
+    {!pipeline ? <Empty title="This project has no pipeline yet">Make one on the page Pipelines.</Empty> : (
       <form onSubmit={(event) => { event.preventDefault(); void start() }}>
         <Field label="Pipeline">
           <select value={pipeline.id} onChange={(event) => setPipeline(Number(event.target.value))}>{pipelines.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
@@ -43,14 +44,14 @@ export function StartRun({ pipeline: chosen, build: chosenBuild, onClose }: { pi
         <Field label="Bench">
           <select value={bench} onChange={(event) => setBench(event.target.value)}>
             <option value="">The first free one that fits</option>
-            {benches.map((b) => <option key={b.name} value={b.name}>{b.name}{b.online ? '' : ' (offline)'}</option>)}
+            {benches.map((b) => <option key={b.name} value={b.name}>{b.name}{b.online ? b.blocked ? ' (blocked)' : b.run ? ' (works)' : '' : ' (offline)'}</option>)}
           </select>
         </Field>
         {Object.entries(variables).map(([name, value]) => (
           <Field key={name} label={name}><input value={changed[name] ?? show(value)} onChange={(event) => setChanged({ ...changed, [name]: event.target.value })} /></Field>
         ))}
         <Failure error={error} />
-        <footer><button type="button" onClick={onClose}>Cancel</button><button className="main" disabled={busy}>Start</button></footer>
+        <footer><button type="button" className="button" onClick={onClose}>Cancel</button><button className="button main" disabled={busy}>Start</button></footer>
       </form>
     )}
   </Dialog>

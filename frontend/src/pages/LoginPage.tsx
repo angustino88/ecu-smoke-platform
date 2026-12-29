@@ -7,19 +7,19 @@ export function LoginPage({ config, problem, onLogin }: { config: AuthConfig; pr
   const [name, setName] = useState('')
   const [role, setRole] = useState('admin')
   const { busy, error, act } = useAction()
-  return <main className="login">
-    <img src="/icon.svg" alt="" width="56" height="56" />
-    <h1>ECU Smoke Test</h1>
+  return <main className="login"><section>
+    <img src="/icon.svg" alt="" />
+    <div><h1>ECU Smoke Test</h1><p>Test runs, benches and results of your ECU software</p></div>
     {config.dev_login ? (
       <form onSubmit={(event) => { event.preventDefault(); void act(async () => onLogin(await call<User>('POST', '/auth/dev', { name, role }))) }}>
-        <p>This server is only for trying the tool. Everybody can sign in with any name.</p>
+        <p className="note warn">This server is only for trying the tool. Everybody can sign in with any name.</p>
         <Field label="Name"><input autoFocus required maxLength={60} value={name} onChange={(event) => setName(event.target.value)} /></Field>
         <Field label="Role">
           <select value={role} onChange={(event) => setRole(event.target.value)}><option value="viewer">Viewer</option><option value="tester">Tester</option><option value="admin">Administrator</option></select>
         </Field>
-        <button className="main" disabled={busy}>Sign in</button>
+        <button className="button main" disabled={busy}>Sign in</button>
       </form>
-    ) : <button className="main" disabled={busy} onClick={() => void act(() => startLogin(config))}>Sign in with Microsoft</button>}
+    ) : <button className="button main" disabled={busy} onClick={() => void act(() => startLogin(config))}>Sign in with Microsoft</button>}
     <Failure error={error ?? problem} />
-  </main>
+  </section></main>
 }

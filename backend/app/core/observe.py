@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from fastapi import Request
+from fastapi.responses import JSONResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -38,6 +39,9 @@ def set_up_logs(as_json: bool) -> None:
     text = "%(asctime)s %(levelname)s %(name)s: %(message)s"
     handler.setFormatter(JsonLines() if as_json else logging.Formatter(text))
     logging.basicConfig(level=logging.INFO, handlers=[handler])
+    for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):  # they have their own form
+        logging.getLogger(name).handlers.clear()
+        logging.getLogger(name).propagate = True
 
 
 async def watch(request: Request, call_next):
@@ -48,16 +52,17 @@ async def watch(request: Request, call_next):
         response = await call_next(request)
     except Exception:
         _answers[request.method, 500] += 1
-        log.exception("%s %s", request.method, request.url.path, extra={"more": more})
-        raise
+        log.exception("%s %s %s", number, request.method, request.url.path, extra={"more": more})
+        detail = f"The server has made a mistake. In its log, look for {number}"
+        return JSONResponse({"detail": detail}, 500, {"X-Request-ID": number})
     took = time.monotonic() - start
     _answers[request.method, response.status_code] += 1
     response.headers["X-Request-ID"] = number
     waits = request.url.path.endswith("/lease")  # an agent waits here for its next run
     if response.status_code >= 500 or (took > SLOW and not waits):
         more |= {"status": response.status_code, "seconds": round(took, 3)}
-        text = "%s %s: %s after %.1f s"
-        what = (request.method, request.url.path, response.status_code, took)
+        text = "%s %s %s: %s after %.1f s"
+        what = (number, request.method, request.url.path, response.status_code, took)
         log.warning(text, *what, extra={"more": more})
     return response
 

@@ -27,10 +27,19 @@ def signature(reason: str) -> str:
     return text[:300]
 
 
+WORST = ("failed", "error", "canceled", "passed", "not run", "not set up", "skipped")
+
+
 def store(s: Session, run: Run, tests: list[dict[str, Any]]) -> None:
-    """The result of each test and its measured values"""
+    """The result of each test and its measured values. A test that has run in two stages has one
+    result, the worse one: else a failure in the smoke stage would hide behind a later success."""
     s.query(RunTest).filter_by(run_id=run.id).delete()  # the measurements go with them
+    worst: dict[str, dict[str, Any]] = {}
     for data in tests:
+        old = worst.setdefault(key_of(data["id"], data["row"]), data)
+        if WORST.index(data["verdict"]) < WORST.index(old["verdict"]):
+            worst[key_of(data["id"], data["row"])] = data
+    for data in worst.values():
         test = RunTest(
             run_id=run.id,
             test=data["id"],

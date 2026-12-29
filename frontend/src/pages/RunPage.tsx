@@ -1,104 +1,139 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { ChevronDown, Download, FileText, RotateCcw, Square } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { call, e, get, type EventPage, type Question, type Run } from '../api'
-import { useBenches, useCanEdit, useReload } from '../data'
-import { go, link } from '../router'
+import { call, e, get, type EventPage, type Question, type Run, type RunMeasurement, type RunTests } from '../api'
+import { Gauge, limits } from '../charts'
+import { useBenches, useCanEdit, useReload, useRunTests } from '../data'
+import { go, inProject, runPath, useQueryState } from '../router'
 import { show } from '../steps/form'
-import { Badge, duration, Failure, Icon, Page, size, Time, useAction, useNow } from '../ui'
-import { add, EMPTY, first, openQuestions, whyWaiting, type Live, type Part, type StepLine } from './live'
-import { Counts, stateOf } from './RunsPage'
+import {
+  Badge, CountBar, duration, Empty, Fact, Failure, inOrder, LABEL, Loading, Menu, number, Page, Panel, SearchBox, size, StateIcon, sure, Table, Tabs, Time, toast, useAction, useNow,
+} from '../ui'
+import { csv, download } from './logic'
+import { add, EMPTY, isBad, openQuestions, whyWaiting, type Live } from './live'
+import { RunTestsView } from './RunTestsView'
+import { secondsOf, stateOf } from './RunsPage'
 
-/** Asks for new events once a second until the run has ended */
+/** Loads the events once, and then only the new ones */
 function useLive(id: number) {
-  const [live, setLive] = useState<Live>(EMPTY)
-  const [page, setPage] = useState<EventPage | null>(null)
-  const [error, setError] = useState<unknown>(null)
-  useEffect(() => {
-    let timer = 0
-    let gone = false
-    let state = EMPTY
-    setLive(EMPTY)
-    setPage(null)
-    const ask = async () => {
-      let wait = 1000
-      try {
-        const answer = await get<EventPage>(`/runs/${id}/events?after=${state.last}`)
-        if (gone) return
-        state = add(state, answer.events)
-        setLive(state)
-        setPage(answer)
-        setError(null)
-        if (answer.more) wait = 0
-        else if (answer.run.state === 'finished') return
-      } catch (problem) {
-        if (gone) return
-        setError(problem)
-        wait = 5000
-      }
-      timer = window.setTimeout(() => void ask(), wait)
-    }
-    void ask()
-    return () => { gone = true; clearTimeout(timer) }
-  }, [id])
-  return { live, page, error }
+  const live = useRef<Live>(EMPTY)
+  const [shown, setShown] = useState<Live>(EMPTY)
+  const query = useQuery({
+    queryKey: ['events', id],
+    queryFn: async () => {
+      let page: EventPage
+      do {
+        page = await get<EventPage>(`/runs/${id}/events?after=${live.current.last}`)
+        live.current = add(live.current, page.events)
+      } while (page.more)
+      setShown(live.current)
+      return { run: page.run, questions: page.questions }
+    },
+    refetchInterval: (q) => (q.state.data?.run.state === 'finished' ? false : 1000),
+    gcTime: 0,
+  })
+  return { live: shown, page: query.data, error: query.error }
 }
 
 export function RunPage({ id }: { id: number }) {
   const { live, page, error } = useLive(id)
-  const about = useQuery({ queryKey: ['run', id], queryFn: () => get<Run & { stages: string[]; variables: Record<string, unknown> }>(`/runs/${id}`), staleTime: Infinity }).data
-  const [chosen, setChosen] = useState<string | null>(null)
+  const about = useQuery({ queryKey: ['run', id], queryFn: () => get<Run & { stages: string[]; variables: Record<string, unknown> }>(`/runs/${id}`), staleTime: Infinity })
+  const [query, setQuery] = useQueryState()
   const canEdit = useCanEdit()
   const reload = useReload()
   const { busy, error: problem, act } = useAction()
   const run = page?.run
+  const over = run?.state === 'finished'
   const now = useNow(run?.state === 'running')
-  useEffect(() => setChosen(null), [id])
-  if (!run || !about) return <Failure error={error} />
+  const results = useRunTests(id, query.get('against'), Boolean(over && run?.kind !== 'check'))
+  const client = useQueryClient()
+  // The lists still show this run as going on until they are asked again.
+  useEffect(() => { if (over) void client.invalidateQueries({ queryKey: ['runs'] }) }, [over, client])
+  if (!run || !about.data) return error ?? about.error ? <Page title={`Run ${id}`}><Failure error={error ?? about.error} /></Page> : <Loading rows={9} />
 
-  const place = chosen ?? first(live)
-  const part = live.tests.get(place ?? '') ?? live.stages.find((s) => s.key === place)
-  const seconds = run.started_at ? ((run.finished_at ? Date.parse(run.finished_at) : now) - Date.parse(run.started_at)) / 1000 : 0
+  const seconds = secondsOf(run, now)
+  const failures = (run.counts.failed ?? 0) + (run.counts.error ?? 0)
+  const again = (only: boolean) => void act(async () => { const next = await call<Run>('POST', `/runs/${id}/again`, { only_failed: only }); await reload('runs'); toast(`Run ${next.id} has started`); void go(runPath(next.id)) })
+  const files = Object.entries(run.files).map(([name, bytes]) => ({ name, bytes, href: `/api/v1/runs/${id}/files/${e(name)}` }))
+  const report = files.find((f) => f.name === 'report.html')
+  const tab = query.get('tab') ?? 'tests'
   return <Page
-    title={<>{run.title} <span className="number">Run {run.id}</span></>}
-    actions={canEdit && <>
-      {run.state !== 'finished' && <button disabled={busy || run.canceled_by !== null} onClick={() => void act(() => call('POST', `/runs/${id}/cancel`))}>{run.canceled_by ? 'Stopping…' : 'Cancel run'}</button>}
-      {run.state === 'finished' && <button disabled={busy} title="With the same build, tests and data as in this run" onClick={() => void act(async () => { const next = await call<Run>('POST', `/runs/${id}/again`); await reload('runs'); go('runs', next.id) })}>Run again</button>}
+    crumbs={run.project ? [{ title: 'Runs', to: inProject(run.project, 'runs') }, { title: `Run ${run.id}` }] : [{ title: 'Benches', to: '/benches' }, { title: `Run ${run.id}` }]}
+    title={run.title} badge={<Badge state={stateOf(run)} />}
+    actions={<>
+      {report && <a className="button" href={report.href} target="_blank" rel="noreferrer"><FileText />Report</a>}
+      {files.length > 0 && <Menu trigger={<button className="button"><Download />Files<ChevronDown /></button>} items={files.map((f) => ({ name: f.name, about: `${size(f.bytes)}${FILES[f.name] ? `, ${FILES[f.name]}` : ''}`, href: f.href, download: true }))} />}
+      {canEdit && !over && <button className="button danger" disabled={busy || run.canceled_by !== null} onClick={() => void act(async () => {
+        if (await sure('Cancel this run?', 'The step that goes on is stopped, and the bench is switched off as after every run.', 'Cancel the run')) await call('POST', `/runs/${id}/cancel`)
+      })}><Square />{run.canceled_by ? 'Stopping…' : 'Cancel run'}</button>}
+      {canEdit && over && run.kind !== 'check' && <Menu trigger={<button className="button main" disabled={busy}><RotateCcw />Run again<ChevronDown /></button>} items={[
+        failures > 0 && { name: `Only the ${failures} failed ${failures === 1 ? 'test' : 'tests'}`, about: 'The other tests are left out. Does not count for the statistics', onSelect: () => again(true) },
+        { name: 'Everything', about: 'With the same build, tests and data as in this run', onSelect: () => again(false) },
+      ]} />}
     </>}
   >
-    <Failure error={error ?? problem} />
-    <div className={`result ${stateOf(run).replaceAll(' ', '-')}`}>
-      <Badge state={stateOf(run)} />
-      <Counts counts={run.counts} />
-      {run.state === 'queued' ? <Waiting run={run} /> : run.reason && <span className="reason">{run.reason}</span>}
-    </div>
-    <dl className="facts">
-      {run.bench && <><dt>Bench</dt><dd>{run.bench}</dd></>}
-      {run.build_version && <><dt>Build</dt><dd>{run.build_version}</dd></>}
-      <dt>Started by</dt><dd>{run.created_by}, <Time at={run.created_at} /></dd>
-      {seconds > 0 && <><dt>Time</dt><dd>{duration(seconds)}</dd></>}
-      {run.pipeline_version && <><dt>Pipeline</dt><dd><a href={link('pipelines', run.pipeline_id ?? 0)}>Version {run.pipeline_version}</a></dd></>}
-      <dt>Assets</dt><dd><code>{run.assets.slice(0, 8)}</code></dd>
-      {Object.entries(about.variables).map(([name, value]) => <span key={name} className="pair"><dt>{name}</dt><dd>{show(value)}</dd></span>)}
-      {Object.keys(run.files).length > 0 && <><dt>Files</dt><dd className="files">
-        {Object.entries(run.files).sort(([a], [b]) => Number(b === 'report.html') - Number(a === 'report.html')).map(([name, bytes]) => <a key={name} href={`/api/v1/runs/${id}/files/${e(name)}`} target={name.endsWith('.html') ? '_blank' : undefined} rel="noreferrer">{name === 'report.html' ? 'Report' : name} <small>{size(bytes)}</small></a>)}
-      </dd></>}
-    </dl>
+    <Failure error={problem ?? error ?? results.error} />
     {openQuestions(page.questions, now).map((q) => <Ask key={q.name} question={q} />)}
+    <Panel><div className="summary">
+      <dl className="facts">
+        {run.build_version && <Fact name="Build"><code>{run.build_version}</code></Fact>}
+        <Fact name="Bench">{run.bench ?? run.bench_wanted ?? 'The first free one'}</Fact>
+        {seconds !== null && <Fact name="Time"><span className="num">{duration(seconds)}</span></Fact>}
+        <Fact name="Started"><Time at={run.created_at} />, {run.trigger === 'person' ? run.created_by : run.trigger === 'time' ? 'by a schedule' : 'by a new build'}</Fact>
+        {run.pipeline_version && <Fact name="Pipeline"><a href={inProject(run.project, 'pipelines', run.pipeline_id ?? 0)}>Version {run.pipeline_version}</a></Fact>}
+        <Fact name="Tests from"><code title="Commit of the assets repository">{run.assets.slice(0, 8)}</code></Fact>
+        {Object.entries(about.data.variables).map(([name, value]) => <Fact key={name} name={name}><code>{show(value)}</code></Fact>)}
+      </dl>
+      {run.state === 'queued' && <Waiting run={run} />}
+      {run.state !== 'queued' && run.reason && !failures && <p className="note warn">{run.reason}</p>}
+      {over && run.canceled_by && <p className="soft">Canceled by {run.canceled_by}</p>}
+      {Object.keys(run.counts).length > 0 && <>
+        <CountBar counts={run.counts} large />
+        <p className="legend">{inOrder(run.counts).map(([verdict, count]) => <span key={verdict}><StateIcon state={verdict} quiet /><b className="num">{count}</b>{LABEL[verdict].toLowerCase()}</span>)}</p>
+      </>}
+      {over && results.data && results.data.tests.length > 0 && <Changes run={run} results={results.data} onShow={(change) => setQuery({ only: change, tab: null, test: null })} onAgainst={(other) => setQuery({ against: other })} />}
+    </div></Panel>
     {run.kind === 'check' ? <Devices live={live} /> : <>
-      <Stages names={about.stages} live={live} chosen={place} onChoose={setChosen} over={run.state === 'finished'} />
-      <div className="split">
-        <TestList live={live} chosen={place} onChoose={setChosen} />
-        <section className="detail" aria-live="off">
-          {part ? <PartView part={part} live={live} now={now} following={chosen === null && run.state === 'running'} /> : run.state === 'running' && <p className="hint">The bench gets ready.</p>}
-        </section>
-      </div>
+      {(run.state !== 'queued' || live.stages.length > 0) && <Stages names={about.data.stages} live={live} chosen={query.get('test')} onChoose={(key) => setQuery({ test: key, tab: null, only: null, q: null })} over={Boolean(over)} />}
+      {run.state !== 'queued' && <Tabs value={tab} onChange={(next) => setQuery({ tab: next === 'tests' ? null : next })} items={[
+        { key: 'tests', title: 'Tests', count: live.tests.size }, { key: 'values', title: 'Measured values' },
+      ]}>
+        {tab === 'values' ? <Values run={run} over={Boolean(over)} against={query.get('against')} other={results.data?.against?.id} /> : <RunTestsView run={run} live={live} results={results.data?.tests} now={now} />}
+      </Tabs>}
     </>}
   </Page>
 }
 
+const FILES: Record<string, string> = {
+  'report.html': 'for people', 'result.json': 'everything as data', 'junit.xml': 'for other tools', 'measurements.csv': 'for a spreadsheet', 'run.log': 'what the bench has done', 'worker.log': 'messages of the program',
+}
+
+/** What this build has made better or worse */
+function Changes({ run, results, onShow, onAgainst }: { run: Run; results: RunTests; onShow: (change: string) => void; onAgainst: (run: string | null) => void }) {
+  const others = useQuery({
+    queryKey: ['runs', 'others', run.pipeline_id], enabled: run.pipeline_id !== null, staleTime: 30_000,
+    queryFn: () => get<{ items: Run[] }>(`/runs?project=${e(run.project)}&pipeline=${run.pipeline_id}&kind=pipeline&state=finished&size=50`),
+  }).data?.items.filter((r) => r.id !== run.id)
+  const count = (change: string) => results.tests.filter((t) => t.change === change).length
+  const kinds = [['new failure', 'new failures', 'bad'], ['still failing', 'still failing', 'warn'], ['fixed', 'fixed', 'good']] as const
+  if (!results.against && !others?.length) return <p className="soft">The first run of this pipeline, so there is nothing to compare it with.</p>
+  const none = !kinds.some(([key]) => count(key))
+  return <div className="changes">
+    <span>Compared with</span>
+    <select aria-label="Compare with" value={results.against?.id ?? ''} onChange={(event) => onAgainst(event.target.value || null)}>
+      {!results.against && <option value="">no other run</option>}
+      {results.against && !others?.some((r) => r.id === results.against!.id) && <option value={results.against.id}>run {results.against.id}</option>}
+      {others?.map((r) => <option key={r.id} value={r.id}>run {r.id}, {r.build_version || 'without a build'}</option>)}
+    </select>
+    {kinds.map(([key, many, tone]) => count(key) > 0 && <button key={key} className={`badge ${tone}`} onClick={() => onShow(key)}>{count(key)} {count(key) === 1 ? key : many}</button>)}
+    {results.against && none && <span>no test has another result</span>}
+    {results.missing.length > 0 && <span className="soft" title={results.missing.join(', ')}>{results.missing.length} {results.missing.length === 1 ? 'test' : 'tests'} did not run this time</span>}
+  </div>
+}
+
 function Waiting({ run }: { run: Run }) {
   const benches = useBenches().data
-  return <span className="reason">{benches && whyWaiting(run, benches)}</span>
+  return <p className="note">{benches ? whyWaiting(run, benches) : 'Waits for a bench.'}</p>
 }
 
 export function Ask({ question, linked }: { question: Question; linked?: boolean }) {
@@ -109,95 +144,67 @@ export function Ask({ question, linked }: { question: Question; linked?: boolean
   const answer = (yes: boolean) => act(async () => {
     try { await call('POST', `/runs/${question.run}/questions/${e(question.name)}`, { yes }) } finally { await reload('questions') }
   })
-  return <div className="ask" role="alertdialog" aria-label="Question of a run">
+  return <section className="ask" aria-label="Question of a run">
     <div>
       <strong>{question.message}</strong>
       <small>
-        {linked && <><a href={link('runs', question.run)}>Run {question.run}, {question.title}</a> on bench {question.bench}. </>}
+        {linked && <><a href={runPath(question.run)}>Run {question.run}, {question.title}</a> on bench {question.bench}. </>}
         The run waits {duration(Math.max(0, (Date.parse(question.until) - now) / 1000))} more for an answer.
       </small>
       <Failure error={error} />
     </div>
-    {canEdit && <><button className="main" disabled={busy} onClick={() => void answer(true)}>Yes</button><button disabled={busy} onClick={() => void answer(false)}>No</button></>}
-  </div>
+    {canEdit && <><button className="button main" disabled={busy} onClick={() => void answer(true)}>Yes</button><button className="button" disabled={busy} onClick={() => void answer(false)}>No</button></>}
+  </section>
 }
 
 function Stages({ names, live, chosen, onChoose, over }: { names: string[]; live: Live; chosen: string | null; onChoose: (key: string) => void; over: boolean }) {
-  return <ol className="stages">
+  return <ol className="stages" aria-label="Stages">
     {names.map((name) => {
       const stage = live.stages.find((s) => s.id === name)
       const tests = [...live.tests.values()].filter((t) => t.stage === name)
       const done = tests.filter((t) => t.state !== 'running').length
       const running = stage?.state === 'running'
+      // A stage has its own steps, such as flashing, or tests, or both.
+      const place = stage?.steps.length ? name : (tests.find(isBad) ?? tests[0])?.key ?? name
       return <li key={name}>
-        <button className={`stage ${chosen === name || live.tests.get(chosen ?? '')?.stage === name ? 'chosen' : ''}`} disabled={!stage} onClick={() => onChoose(name)}>
-          <Icon state={stage?.state ?? (over ? 'not run' : 'queued')} />
+        <button className="stage" aria-pressed={chosen === name || tests.some((t) => t.key === chosen)} disabled={!stage} onClick={() => onChoose(place)}>
+          <StateIcon state={stage?.state ?? (over ? 'not run' : 'queued')} />
           <span><strong>{name}</strong><small>
             {!stage ? (over ? 'Not run' : 'Waits') : running ? (stage.total ? `${done} of ${stage.total} tests` : 'Running') : stage.duration ? duration(stage.duration) : 'Not run'}
             {(stage?.attempts ?? 0) > 1 && `, ${stage!.attempts} tries`}
-          </small></span>
-          {running && stage.total > 0 && <progress max={stage.total} value={done} aria-label="Tests" />}
+          </small>{running && stage.total > 0 && <progress max={stage.total} value={done} aria-label={`Tests of ${name}`} />}</span>
         </button>
       </li>
     })}
   </ol>
 }
 
-function TestList({ live, chosen, onChoose }: { live: Live; chosen: string | null; onChoose: (key: string) => void }) {
-  const [only, setOnly] = useState(false)
-  const all = [...live.tests.values()]
-  const shown = only ? all.filter((t) => t.state !== 'passed') : all
-  if (!all.length) return null
-  const groups = Map.groupBy(shown, (t) => t.component)
-  return <nav className="tests" aria-label="Tests">
-    <label className="check"><input type="checkbox" checked={only} onChange={(event) => setOnly(event.target.checked)} />Hide passed tests</label>
-    {[...groups].map(([component, tests]) => <section key={component}>
-      <h3>{component}</h3>
-      {tests.map((test) => (
-        <button key={test.key} className={`test ${test.key === chosen ? 'chosen' : ''}`} aria-current={test.key === chosen} onClick={() => onChoose(test.key)}>
-          <Icon state={test.state} /><span><b>{test.id}</b>{test.title}</span>
-        </button>
-      ))}
-    </section>)}
-  </nav>
-}
-
-const PHASE: Record<string, string> = { setup: 'Before the test', steps: 'Test', teardown: 'After the test' }
-
-function PartView({ part, live, now, following }: { part: Part; live: Live; now: number; following: boolean }) {
-  const end = useRef<HTMLDivElement>(null)
-  useEffect(() => { if (following) end.current?.scrollIntoView({ block: 'nearest' }) }, [following, part.steps.length])
-  const phases = new Set(part.steps.map((s) => s.phase))
-  return <>
-    <h2><Icon state={part.state} />{part.id}{part.title !== part.id && <span>{part.title}</span>}</h2>
-    {part.reason && <p className={part.state === 'failed' || part.state === 'error' ? 'failure' : 'hint'}>{part.reason}</p>}
-    {part.warnings.map((warning) => <p key={warning} className="warning">{warning}</p>)}
-    <table className="steps-done">
-      <tbody>
-        {part.steps.map((step, index) => <StepRow key={index} step={step} heading={phases.size > 1 && step.phase !== part.steps[index - 1]?.phase ? PHASE[step.phase] : undefined} />)}
-        {live.now && live.now.place === part.key && <tr className="now">
-          <td><Icon state="running" /></td><td colSpan={2}>{live.now.text}</td><td className="right">{duration(Math.max(0, (now - Date.parse(live.now.at)) / 1000))}</td>
-        </tr>}
-      </tbody>
-    </table>
-    <div ref={end} />
-  </>
-}
-
-function StepRow({ step, heading }: { step: StepLine; heading?: string }) {
-  return <>
-    {heading && <tr className="phase"><th colSpan={4}>{heading}</th></tr>}
-    <tr className={step.verdict === '' ? 'group' : step.verdict}>
-      <td>{step.verdict && <Icon state={step.verdict} />}</td>
-      <td style={{ paddingLeft: step.depth * 20 + 8 }}>{step.text}{step.log?.length > 0 && <details><summary>Output</summary><pre>{step.log.join('\n')}</pre></details>}</td>
-      <td>{step.expected && <span className="expected">{step.expected}</span>}{step.detail && <span className="measured">{step.detail}</span>}</td>
-      <td className="right" title={`${step.start} s after the start`}>{step.verdict && duration(step.duration)}</td>
-    </tr>
-  </>
+/** All measured values of the run in one table */
+function Values({ run, over, against, other }: { run: Run; over: boolean; against: string | null; other?: number }) {
+  const { data, error } = useQuery({ queryKey: ['values', run.id, against], queryFn: () => get<RunMeasurement[]>(`/runs/${run.id}/measurements${against ? `?against=${e(against)}` : ''}`), enabled: over, staleTime: 60_000 })
+  const [search, setSearch] = useState('')
+  if (!over) return <Empty title="The values come at the end of the run">Until then each test shows its own values.</Empty>
+  if (!data) return error ? <Failure error={error} /> : <Loading />
+  if (!data.length) return <Empty title="Nothing was measured">Steps such as t32.expect, uds.read or power.measure give values.</Empty>
+  const shown = data.filter((m) => `${m.test} ${m.name}`.toLowerCase().includes(search.toLowerCase()))
+  return <div className="stack">
+    <div className="filters"><SearchBox value={search} onChange={setSearch} placeholder="Search test or value" wait={0} /><span className="end">{shown.length} of {data.length}</span>
+      <button className="button small" onClick={() => download(`run-${run.id}-values.csv`, csv([['test', 'name', 'value', 'unit', 'low', 'high', 'verdict', 'before'], ...shown.map((m) => [m.test, m.name, m.value, m.unit, m.low, m.high, m.verdict, m.before])]))}><Download />CSV</button></div>
+    <Panel flush><Table label="Measured values" rows={shown} rowKey={(m) => `${m.test}/${m.name}`} columns={[
+      { key: 'test', title: 'Test', sort: (m) => m.test, cell: (m) => <code>{m.test}</code> },
+      { key: 'name', title: 'Value of', kind: 'wide', sort: (m) => m.name, cell: (m) => m.name },
+      { key: 'value', title: 'Measured', kind: 'number', sort: (m) => m.value, cell: (m) => <b>{number(m.value)} {m.unit}</b> },
+      { key: 'before', title: other ? `Run ${other}` : 'Before', kind: 'number', sort: (m) => m.before, cell: (m) => m.before !== null && <span className="soft">{number(m.before)}</span> },
+      { key: 'limits', title: 'Allowed', kind: 'number', cell: (m) => limits(m) },
+      { key: 'gauge', title: 'Place', kind: 'tight', cell: (m) => <Gauge measurement={m} /> },
+      { key: 'verdict', title: 'Result', kind: 'tight', sort: (m) => m.verdict, cell: (m) => (m.verdict === 'info' ? <span className="soft">No limit</span> : <Badge state={m.verdict} />) },
+    ]} /></Panel>
+  </div>
 }
 
 const Devices = ({ live }: { live: Live }) => (
-  <table><thead><tr><th>Device</th><th>Answer</th></tr></thead><tbody>
-    {live.devices.map((d) => <tr key={d.device}><td><Icon state={d.works ? 'passed' : 'error'} /> {d.device}</td><td className="wide">{d.text}</td></tr>)}
-  </tbody></table>
+  <Panel title="Devices" flush><Table label="Devices" rows={live.devices} rowKey={(d) => d.device} columns={[
+    { key: 'device', title: 'Device', cell: (d) => <span className="row"><StateIcon state={d.works ? 'passed' : 'error'} />{d.device}</span> },
+    { key: 'text', title: 'Answer', kind: 'wide', cell: (d) => d.text },
+  ]} /></Panel>
 )

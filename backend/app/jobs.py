@@ -8,9 +8,10 @@ import logging
 import threading
 from datetime import timedelta
 
-from celery import Celery
+from celery import Celery, signals
 from sqlalchemy import delete, select
 
+from app.core import observe
 from app.core.config import get_settings
 from app.core.db import session_scope
 from app.models import Build, LoginNonce, Snapshot, UserSession, utcnow
@@ -25,6 +26,12 @@ celery.conf.update(
     broker_connection_retry_on_startup=True,
     beat_schedule={"tick": {"task": "tick", "schedule": 20.0, "options": {"expires": 15}}},
 )
+
+
+@signals.setup_logging.connect
+def _logs(**_) -> None:
+    """The same logs as the server"""
+    observe.set_up_logs(get_settings().log_json)
 
 
 @celery.task(name="index_build")

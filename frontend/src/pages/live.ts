@@ -1,12 +1,12 @@
 /** From the events of a run to what the page shows. The same for a run that goes on and an old one. */
-import type { Question, Run, RunEvent, State, Verdict } from '../api'
+import type { Evidence, Measurement, Question, Run, RunEvent, State, Verdict } from '../api'
 
 export interface StepLine {
   name: string; text: string; expected: string; detail: string; verdict: Verdict | ''; depth: number; phase: string
-  start: number; duration: number; log: string[]
+  start: number; duration: number; log: string[]; measurements?: Measurement[]
 }
 export interface Part { key: string; id: string; title: string; state: State; reason: string; duration: number; warnings: string[]; steps: StepLine[]; at: string }
-export interface Test extends Part { stage: string; component: string }
+export interface Test extends Part { stage: string; component: string; evidence?: Evidence; references?: string[]; owner?: string }
 export interface StagePart extends Part { total: number; attempts: number }
 export interface Live {
   last: number
@@ -53,7 +53,7 @@ function one(live: Live, { kind, data, at }: RunEvent) {
     case 'stage_started': Object.assign(stage(), { total: Number(data.tests ?? 0) }); break
     case 'stage_finished': Object.assign(stage(), result(), { attempts: Number(data.attempts ?? 1) }); live.now = null; break
     case 'test_started': Object.assign(test(), { title: data.title, component: data.component, state: 'running' }); live.now = null; break
-    case 'test_finished': Object.assign(test(), result(), { title: data.title, component: data.component }); live.now = null; break
+    case 'test_finished': Object.assign(test(), result(), { title: data.title, component: data.component, evidence: data.evidence, references: data.references, owner: data.owner }); live.now = null; break
     case 'step_started': live.now = { place, text: String(data.text), at }; break
     case 'step': {
       const part = data.test ? test() : stage()
@@ -65,11 +65,12 @@ function one(live: Live, { kind, data, at }: RunEvent) {
   }
 }
 
+export const isBad = ({ state }: { state: State }) => state === 'failed' || state === 'error'
+
 /** Where a person wants to look first: the first problem, else what goes on, else the first */
 export function first(live: Live): string | null {
   const tests = [...live.tests.values()]
-  const bad = (part: Part) => part.state === 'failed' || part.state === 'error'
-  const found = tests.find(bad) ?? live.stages.find(bad) ?? tests.findLast((t) => t.state === 'running') ?? live.stages.findLast((s) => s.state === 'running') ?? tests[0] ?? live.stages[0]
+  const found = tests.find(isBad) ?? live.stages.find(isBad) ?? tests.findLast((t) => t.state === 'running') ?? live.stages.findLast((s) => s.state === 'running') ?? tests[0] ?? live.stages[0]
   return found?.key ?? null
 }
 

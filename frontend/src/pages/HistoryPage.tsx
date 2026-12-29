@@ -1,37 +1,41 @@
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { Table2 } from 'lucide-react'
 import { e, get, type History } from '../api'
 import { useApp } from '../data'
-import { link } from '../router'
+import { runPath, testPath, useQueryState } from '../router'
+import { Choice, Empty, Failure, LABEL, Loading, Page, Panel, SearchBox, StateIcon } from '../ui'
 import { changes } from './logic'
-import { Empty, Failure, Icon, LABEL, Page, Time } from '../ui'
 
+/** Tests down, runs across: one look shows if a problem is new, constant or comes and goes */
 export function HistoryPage() {
   const { project } = useApp()
+  const [query, setQuery] = useQueryState()
   const { data, error } = useQuery({ queryKey: ['history', project], queryFn: () => get<History>(`/projects/${e(project)}/history?runs=30`), refetchInterval: 30_000 })
-  const [filter, setFilter] = useState('')
   const bad = (t: History['tests'][number]) => Object.values(t.verdicts).some((v) => v === 'failed' || v === 'error')
-  const shown = data?.tests.filter((t) => (filter === 'bad' ? bad(t) : filter === 'unstable' ? changes(t, data.runs) > 0 : true))
-  return <Page title="History">
+  const show = query.get('show') ?? ''
+  const search = (query.get('q') ?? '').toLowerCase()
+  const found = data?.tests.filter((t) => `${t.key} ${t.title}`.toLowerCase().includes(search)) ?? []
+  const unstable = (t: History['tests'][number]) => changes(t, data!.runs) > 0
+  const shown = found.filter((t) => (show === 'failed' ? bad(t) : show === 'unstable' ? unstable(t) : true))
+  return <Page title="History" about="Each test in the last 30 runs of pipelines">
     <Failure error={error} />
-    {data && !data.runs.length && <Empty>No pipeline has ended yet.</Empty>}
-    {data && data.runs.length > 0 && <>
-      <div className="filters">
-        <select aria-label="Tests" value={filter} onChange={(event) => setFilter(event.target.value)}>
-          <option value="">All tests</option><option value="bad">With a failure</option><option value="unstable">Different results with the same build</option>
-        </select>
-        <span className="legend">{(['passed', 'failed', 'error', 'not set up', 'not run'] as const).map((v) => <span key={v}><Icon state={v} />{LABEL[v]}</span>)}</span>
-      </div>
-      <div className="scroll"><table className="matrix">
-        <thead><tr><th>Test</th>{data.runs.map((r) => <th key={r.id}><a href={link('runs', r.id)} title={new Date(r.at).toLocaleString()}>{r.id}<small>{r.build || <Time at={r.at} />}</small></a></th>)}</tr></thead>
-        <tbody>{shown!.map((t) => <tr key={t.key}>
-          <th scope="row"><a href={link('tests', t.key.replace(/\[.*/, ''))}>{t.key}</a><small>{t.title}</small></th>
+    <div className="filters">
+      <SearchBox value={query.get('q') ?? ''} onChange={(q) => setQuery({ q })} placeholder="Search tests" />
+      <Choice label="Tests" value={show} onChange={(next) => setQuery({ show: next })} options={[
+        { key: '', title: 'All', count: found.length }, { key: 'failed', title: 'With a failure', count: found.filter(bad).length }, { key: 'unstable', title: 'Unstable with the same build', count: data ? found.filter(unstable).length : 0 },
+      ]} />
+      <span className="legend end">{(['passed', 'failed', 'error', 'not set up', 'not run'] as const).map((v) => <span key={v}><StateIcon state={v} quiet />{LABEL[v]}</span>)}</span>
+    </div>
+    <Panel flush>{!data ? !error && <Loading rows={12} /> : !data.runs.length ? <Empty icon={<Table2 />} title="No pipeline has ended yet">After the first run each test has a row here.</Empty> : !shown.length ? <Empty title="No test fits">That is good news if you look for failures.</Empty>
+      : <div className="scroll" ref={(box) => { if (box && !box.dataset.shown) { box.dataset.shown = 'yes'; box.scrollLeft = box.scrollWidth } }} tabIndex={0} role="region" aria-label="Results by run"><table className="matrix">
+        <thead><tr><th style={{ textAlign: 'left', paddingLeft: 16 }}>Test</th>{data.runs.map((r) => <th key={r.id}><a href={runPath(r.id)} title={new Date(r.at).toLocaleString()}>#{r.id} {r.build}</a></th>)}</tr></thead>
+        <tbody>{shown.map((t) => <tr key={t.key}>
+          <th scope="row"><a href={`${testPath(project, t.key.replace(/\[.*/, ''))}?tab=history`}><code>{t.key}</code></a><small>{t.title}</small></th>
           {data.runs.map((r) => {
             const verdict = t.verdicts[r.id]
-            return <td key={r.id} className={verdict?.replaceAll(' ', '-')} title={verdict && `${t.key}, run ${r.id}, build ${r.build || 'unknown'}: ${LABEL[verdict]}`}>{verdict && <a href={link('runs', r.id)}><Icon state={verdict} /></a>}</td>
+            return <td key={r.id} title={verdict && `${t.key}, run ${r.id}, build ${r.build || 'unknown'}: ${LABEL[verdict]}`}>{verdict && <a href={`${runPath(r.id)}?q=${e(t.key)}`} tabIndex={-1}><StateIcon state={verdict} /></a>}</td>
           })}
         </tr>)}</tbody>
-      </table></div>
-    </>}
+      </table></div>}</Panel>
   </Page>
 }
