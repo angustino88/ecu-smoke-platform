@@ -1,0 +1,13 @@
+# The locked environment of a bench PC, see setup_venv.py. The server has backend/requirements.lock.
+[tool.uv.workspace]
+members = ["framework", "agent"]
+
+[tool.uv.sources]
+ecu-smoke = { workspace = true }
+
+[tool.ruff]
+line-length = 100
+target-version = "py38" # setup_venv.py also starts with an older Python
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

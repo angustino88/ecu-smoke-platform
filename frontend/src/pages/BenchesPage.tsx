@@ -73,7 +73,7 @@ function BookDialog({ name, onSave, onClose }: { name: string; onSave: (hours: n
 function AgentDialog({ bench, onClose }: { bench: Bench; onClose: () => void }) {
   const [token, setToken] = useState('')
   const { busy, error, act } = useAction()
-  const command = `ecu-smoke-agent register --server ${location.origin} --token ${token}`
+  const command = `.\\ecu-smoke-agent register --server ${location.origin} --token ${token}`
   return <Dialog title={`Agent of ${bench.name}`} onClose={onClose} wide>
     {!token ? <>
       <p>The agent is a program on the bench PC. It asks this server for runs, so the PC needs no open port.</p>
@@ -81,9 +81,9 @@ function AgentDialog({ bench, onClose }: { bench: Bench; onClose: () => void }) 
       <Failure error={error} />
       <footer><button className="button" onClick={onClose}>Cancel</button><button className="button main" disabled={busy} onClick={() => void act(async () => setToken((await call<{ token: string }>('POST', `/benches/${e(bench.name)}/token`)).token))}>Make a token</button></footer>
     </> : <>
-      <p>Run this on the bench PC. The token works once, for one hour, and is not shown again.</p>
+      <p>Run this on the bench PC, in the folder <code>ecu-smoke-platform</code>, after <code>python setup_venv.py</code>. The token works once, for one hour, and is not shown again.</p>
       <pre className="command">{command}</pre>
-      <p>Then start the agent: <code>ecu-smoke-agent run</code></p>
+      <p>Then start the agent: <code>.\ecu-smoke-agent run</code></p>
       <footer><button className="button" onClick={() => void navigator.clipboard?.writeText(command).then(() => toast('Copied'))}>Copy</button><button className="button main" onClick={onClose}>Done</button></footer>
     </>}
   </Dialog>

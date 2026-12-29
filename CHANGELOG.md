@@ -11,6 +11,8 @@
 - End-to-end protection: all profiles of AUTOSAR R25-11 (1, 2, 4, 5, 6, 7, 8, 11, 22, 44, 76 and those with an
   `m`), usual checksums, and own ones with a formula or a Python function, see `docs/e2e.md`
 - `can.message` can also send a wrong data ID, a counter that jumps, a wrong E2E length, and exactly so many wrong frames
+- `python setup_venv.py --proxy …` sets up a bench PC with locked versions, also behind a company proxy
+- The agent calls a server on the same PC directly, and not through the proxy of the company
 - `ecu-smoke e2e` checks the settings with frames from a log and proposes others that fit
 - Tests have an owner and tags. `ecu-smoke run … tag:lamp` chooses them
 

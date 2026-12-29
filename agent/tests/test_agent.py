@@ -15,7 +15,7 @@ import pytest
 import yaml
 
 from ecu_smoke_agent import service
-from ecu_smoke_agent.client import Client, Offline, Refused
+from ecu_smoke_agent.client import Client, Offline, Refused, proxy_for
 from ecu_smoke_agent.service import Agent
 
 BENCH = {
@@ -245,3 +245,44 @@ def test_stop_at_once_and_only_one_agent(tmp_path):
         first.terminate()
         assert first.wait(5) == 0
         connection.close()
+
+
+@pytest.mark.parametrize(
+    "server, proxy",
+    [
+        ("http://localhost:8080", None),  # also without NO_PROXY
+        ("http://127.0.0.1:8080", None),
+        ("https://smoke.example", "http://proxy.example:8080"),
+        ("http://smoke.example", "http://other.example:8080"),
+        ("https://bench.lab.example", None),
+    ],
+)
+def test_proxy_of_the_company(monkeypatch, server, proxy):
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example:8080")
+    monkeypatch.setenv("HTTP_PROXY", "other.example:8080")
+    monkeypatch.setenv("NO_PROXY", ".lab.example")
+    assert proxy_for(server) == proxy
+    Client(server).close()
+
+
+def test_a_local_server_does_not_need_the_proxy(monkeypatch):
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")  # nobody is there
+    monkeypatch.setenv("NO_PROXY", "")
+    with socket.create_server(("127.0.0.1", 0)) as server:
+
+        def answer() -> None:
+            connection, _ = server.accept()
+            with connection:
+                connection.recv(65536)
+                connection.sendall(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 15\r\nConnection: close\r\n\r\n"
+                    b'{"bench": "ok"}'
+                )
+
+        threading.Thread(target=answer, daemon=True).start()
+        client = Client(f"http://localhost:{server.getsockname()[1]}")
+        assert client.register("token", "Windows") == {"bench": "ok"}
+        client.close()

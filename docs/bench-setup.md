@@ -1,6 +1,6 @@
 # Set up a bench PC
 
-Needs Windows, Python 3.14, Git, and the driver of each device: Vector XL Driver, TRACE32, NI-DAQmx. The
+Needs Windows, Python, Git, and the driver of each device: Vector XL Driver, TRACE32, NI-DAQmx. The
 DP832 needs only its IP address, a relay module only its COM port.
 
 1. Write the bench file `benches/<name>.yaml` in `ecu-smoke-assets`, see `benches/example.yaml`. Load it on the
@@ -10,14 +10,31 @@ DP832 needs only its IP address, a relay module only its COM port.
    ```
    git clone https://github.com/angustino88/ecu-smoke-platform.git C:\ecu-smoke
    cd C:\ecu-smoke
-   py -3.14 -m venv venv
-   venv\Scripts\pip install -e "framework[bench]" -e agent
+   python setup_venv.py
    ```
 
-3. On the page **Benches**, press **Set up agent** and **Make a token**. Run the command that it shows, with
-   `venv\Scripts\` before it. The token works once, for one hour.
-4. Start the agent: `venv\Scripts\ecu-smoke-agent run`
+   It installs the versions of `uv.lock` in the folder `.venv`. Any Python from 3.8 on can start it. After an
+   update with `git pull`, run it again.
+
+3. On the page **Benches**, press **Set up agent** and **Make a token**. Run the command that it shows, in this
+   folder. The token works once, for one hour.
+4. Start the agent: `.\ecu-smoke-agent run`
 5. Press **Check devices**. Each device answers with its name.
+
+## Behind a company proxy
+
+```
+git -c http.proxy=http://proxy.example.com:8080 clone https://github.com/angustino88/ecu-smoke-platform.git C:\ecu-smoke
+python setup_venv.py --proxy http://proxy.example.com:8080
+```
+
+- Without `--proxy`, the variable `HTTPS_PROXY` counts.
+- With a password: `http://user:password@proxy…`. Special characters need their code, such as `%40` for `@`. A password
+  in a command stays in the history of the shell, so prefer the variable.
+- The proxy must allow `pypi.org` and `files.pythonhosted.org`, and `releases.astral.sh` if the PC has no Python 3.14.
+- The certificates of Windows count, so also that of a proxy that opens HTTPS.
+- The agent finds the proxy by itself, in the variables or the settings of Windows. It calls `localhost` and all
+  addresses in `NO_PROXY`, or in the exceptions of Windows, directly.
 
 ## Start with Windows
 
@@ -25,7 +42,7 @@ TRACE32 and the license of the Vector interface often belong to the person who i
 when this person signs in, and not as a Windows service:
 
 ```
-schtasks /Create /TN "ECU smoke agent" /SC ONLOGON /TR "C:\ecu-smoke\venv\Scripts\ecu-smoke-agent.exe run"
+schtasks /Create /TN "ECU smoke agent" /SC ONLOGON /TR "C:\ecu-smoke\.venv\Scripts\ecu-smoke-agent.exe run"
 ```
 
 Let the PC sign in by itself after a restart, and switch off its sleep mode.

@@ -32,10 +32,12 @@ docker compose up --build -d
 Open http://localhost:8080. On the page **Benches**, set up the agent of the bench `simulation`, on this PC:
 
 ```
-pip install -e framework -e agent
-ecu-smoke-agent register --server http://localhost:8080 --token <token>
-ecu-smoke-agent run
+python setup_venv.py             # behind a company proxy: --proxy http://proxy.example.com:8080
+.\ecu-smoke-agent register --server http://localhost:8080 --token <token>
+.\ecu-smoke-agent run
 ```
+
+On Linux, the programs are in `.venv/bin`.
 
 ## Try only the framework
 
@@ -50,13 +52,13 @@ CAN bus. The power supply and the relay module are simulated as servers, so thei
 
 ## Use it on a bench
 
-Needs Windows, Python 3.14, and the driver of each device (Vector, TRACE32, NI-DAQmx).
+Needs Windows and the driver of each device (Vector, TRACE32, NI-DAQmx).
 
 ```
-pip install -e "framework[bench]"
-ecu-smoke check -p project.yaml -b bench.yaml      # who is connected?
-ecu-smoke validate -t platform -p project.yaml -b bench.yaml
-ecu-smoke run -t platform -p project.yaml -b bench.yaml --level smoke
+python setup_venv.py
+.\ecu-smoke check -p project.yaml -b bench.yaml      # who is connected?
+.\ecu-smoke validate -t platform -p project.yaml -b bench.yaml
+.\ecu-smoke run -t platform -p project.yaml -b bench.yaml --level smoke
 ```
 
 | Command | What it does |

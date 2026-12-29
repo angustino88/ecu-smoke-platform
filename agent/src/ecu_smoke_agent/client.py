@@ -3,6 +3,8 @@
 import ssl
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
+from urllib.request import getproxies, proxy_bypass
 
 import httpx
 
@@ -19,6 +21,18 @@ class Refused(Exception):
         self.status = status
 
 
+def proxy_for(server: str) -> str | None:
+    """The proxy of the variables, or else of the Windows settings. httpx also finds it, but it does
+    not know the exceptions of Windows, and sends even localhost to it."""
+    address = urlsplit(server)
+    host = address.hostname or ""
+    if host in ("localhost", "::1") or host.startswith("127.") or proxy_bypass(host):
+        return None
+    proxies = getproxies()
+    proxy = proxies.get(address.scheme) or proxies.get("all")
+    return proxy if not proxy or "://" in proxy else f"http://{proxy}"
+
+
 def _check(response: httpx.Response) -> None:
     if response.status_code >= 500 or response.status_code == 429:  # it may work again later
         raise Offline(f"status {response.status_code}")
@@ -32,7 +46,11 @@ class Client:
         # The certificates of Windows, where the company adds its own
         verify = ssl.create_default_context() if server.startswith("https") else True
         self._http = httpx.Client(
-            base_url=f"{server.rstrip('/')}/api/v1/agent", timeout=30, verify=verify
+            base_url=f"{server.rstrip('/')}/api/v1/agent",
+            timeout=30,
+            verify=verify,
+            proxy=proxy_for(server),
+            trust_env=False,
         )
         self._token = token
 

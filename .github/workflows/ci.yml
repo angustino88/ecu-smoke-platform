@@ -19,8 +19,8 @@ jobs:
         with:
           python-version: "3.14"
       - run: pip install -e "framework[bench,dev]" -e "agent[dev]"
-      - run: ruff check framework agent
-      - run: ruff format --check framework agent
+      - run: ruff check framework agent setup_venv.py
+      - run: ruff format --check framework agent setup_venv.py
       - run: mypy
         working-directory: framework
       - run: pytest --cov -n 2
@@ -31,6 +31,15 @@ jobs:
       - name: docs/steps.md is up to date
         if: runner.os == 'Linux'
         run: ecu-smoke steps --markdown | diff - docs/steps.md
+
+  setup: # of a bench PC
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python setup_venv.py
+      - run: pip install uv && python -m uv lock --check
+      - run: .\ecu-smoke-agent.bat --help
+      - run: .\ecu-smoke.bat steps
 
   backend: # with a real agent and the simulated ECU
     runs-on: ubuntu-latest
