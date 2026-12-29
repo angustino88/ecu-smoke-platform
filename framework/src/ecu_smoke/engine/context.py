@@ -13,6 +13,7 @@ from ecu_smoke.spec.types import format_duration
 if TYPE_CHECKING:
     from ecu_smoke.bench import Bench
     from ecu_smoke.can.channel import CanChannel, Frame
+    from ecu_smoke.drivers.base import Samples
     from ecu_smoke.steps.base import NumberCheck
 
 POLL = 0.01
@@ -39,6 +40,7 @@ class Context:
 
     def start_test(self, timeout: float) -> None:
         self.saved: dict[str, Any] = {}
+        self.recorded: Samples = {}  # of the debugger
         self._undo: list[tuple[str, Callable[[], Any], bool]] = []
         self._timeout = timeout
         self._deadline = time.monotonic() + timeout
@@ -46,11 +48,11 @@ class Context:
     @contextmanager
     def nested(self) -> Iterator[None]:
         """A test within a stage: it has own saved values, own changes to undo and own time."""
-        kept = self.saved, self._undo, self._timeout, self._deadline
+        kept = self.saved, self.recorded, self._undo, self._timeout, self._deadline
         try:
             yield
         finally:
-            self.saved, self._undo, self._timeout, self._deadline = kept
+            self.saved, self.recorded, self._undo, self._timeout, self._deadline = kept
 
     def ask(self, message: str, timeout: float) -> tuple[bool, str]:
         """Whether the answer is Yes, and who has answered. The waiting time does not count."""

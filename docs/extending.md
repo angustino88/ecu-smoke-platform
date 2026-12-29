@@ -45,7 +45,18 @@ bench is.
 ## A power supply
 
 Most SCPI supplies need only a profile. Copy `drivers/profiles/rigol-dp832.yaml` next to the bench file and
-write its name into `profile`.
+write its name into `profile`. What a profile can have besides the commands:
+
+| Field | For |
+|---|---|
+| `identity` | A part of the answer to `*IDN?`, so that nobody controls the wrong device |
+| `max_voltage` | Highest voltage of each channel |
+| `setup` | Commands after connecting, such as the choice of the language |
+| `select` | Command that chooses the channel, if the others do not name it: `:INST:NSEL {channel}` |
+| `read_output` | Question whether the output is on. The answer is `ON` or `1` |
+| `check_error`, `error_bits` | `SYST:ERR?`, or `*ESR?` with the bits that mean an error |
+
+`toellner-toe8952.yaml` uses all of them. An address `telnet://host:port` is for devices that expect a Telnet client.
 
 ## Another device
 

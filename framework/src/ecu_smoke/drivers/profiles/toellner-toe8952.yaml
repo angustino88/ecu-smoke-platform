@@ -1,0 +1,17 @@
+# Two outputs, SCPI. The voltages are those of the smallest model, TOE 8952-20. For another model, copy this file
+# next to the bench file and change `max_voltage`: 40, 60, 80 or 130.
+# Not tried on a real device yet. Look there whether :OUTP switches one output or both.
+model: Toellner TOE 8952
+identity: '8952'
+setup: ['*CLS', 'SYST:LANG CIIL']   # its name for SCPI. The other language is COMP
+select: ':INST:NSEL {channel}'
+set_output: [':VOLT {voltage}', ':CURR {current}']
+set_protection: [':VOLT:PROT {max_voltage}']
+output_on: ':OUTP ON'
+output_off: ':OUTP OFF'
+read_output: ':OUTP:STATE?'
+read_voltage: ':MEAS:VOLT?'
+read_current: ':MEAS:CURR?'
+check_error: '*ESR?'
+error_bits: 0x3C                    # query, device, execution and command error of IEEE 488.2
+max_voltage: {1: 20, 2: 20}

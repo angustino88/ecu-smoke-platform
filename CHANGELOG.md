@@ -2,6 +2,15 @@
 
 ## Not released
 
+**Test framework**
+
+- `t32.record` and `t32.recorded`: the debugger records variables while other steps run, so a short peak is found
+- TRACE32 also with `RCL=NETASSIST`: `protocol: UDP` in the bench file
+- Power supply Toellner TOE 8952, and supplies behind Telnet. Profiles can choose a channel and read `*ESR?`
+- An output that stays off after switching on, for example because of its protection, is an error of the bench
+- `ecu-smoke scan` lists the devices of a PC with their settings for a bench file
+- A variable without a number, such as a text, is a clear error
+
 **Web page**
 
 - Overview: newest result first, small curves in the tiles, failures by component and run, slowest tests, and what the

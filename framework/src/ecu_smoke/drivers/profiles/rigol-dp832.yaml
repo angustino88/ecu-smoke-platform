@@ -8,6 +8,7 @@ set_protection:
   - ':OUTP:OVP CH{channel},ON'
 output_on: ':OUTP CH{channel},ON'
 output_off: ':OUTP CH{channel},OFF'
+read_output: ':OUTP? CH{channel}'
 read_voltage: ':MEAS:VOLT? CH{channel}'
 read_current: ':MEAS:CURR? CH{channel}'
 check_error: ':SYST:ERR?'

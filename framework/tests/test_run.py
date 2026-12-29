@@ -7,7 +7,7 @@ import pytest
 
 from ecu_smoke.bench import Bench
 from ecu_smoke.drivers.command import run_command
-from ecu_smoke.errors import BenchError, SpecError
+from ecu_smoke.errors import BenchError, CheckFailed, SpecError
 from ecu_smoke.report import write
 
 START = """
@@ -172,3 +172,76 @@ def test_command_and_its_children_end_with_the_time_limit(tmp_path):
     time.sleep(1)
     assert not marker.exists()
     assert run_command([sys.executable, "-c", "raise SystemExit(3)"], 10) == (3, "")
+
+
+def test_a_recording_sees_what_happens_between_two_steps(files):
+    _suite(
+        files,
+        "  - t32.record: {variables: [Vehicle_Speed, Low_Beam], period: 5ms}\n"
+        "  - can.signal: {message: VehicleSpeed, signal: Speed, value: 50}\n"
+        "  - wait: 200ms\n"
+        "  - can.signal: {message: VehicleSpeed, signal: Speed, value: 0}\n"
+        "  - t32.expect: {variable: Vehicle_Speed, equals: 0, within: 300ms}\n"
+        "  - t32.recorded: {variable: Vehicle_Speed, min: 0, max: 50, reaches: 50}\n"
+        "  - t32.recorded: {variable: Low_Beam, max: 0}\n",
+        "- id: A-002\n  title: too high\n  steps:\n"
+        "  - t32.record: {variables: [Vehicle_Speed]}\n"
+        "  - can.signal: {message: VehicleSpeed, signal: Speed, value: 50}\n"
+        "  - wait: 100ms\n"
+        "  - t32.recorded: {variable: Vehicle_Speed, max: 40}\n"
+        "- id: A-003\n  title: never there\n  steps:\n"
+        "  - t32.record: {variables: [Low_Beam]}\n"
+        "  - wait: 30ms\n"
+        "  - t32.recorded: {variable: Low_Beam, reaches: 1}\n"
+        "- id: A-004\n  title: another one\n  steps:\n"
+        "  - t32.record: {variables: [Low_Beam]}\n"
+        "  - wait: 30ms\n"
+        "  - t32.recorded: {variable: Door_State, max: 1}\n"
+        "- id: A-005\n  title: without a start\n  steps:\n"
+        "  - t32.recorded: {variable: Low_Beam, max: 1}\n"
+        "- id: A-006\n  title: ends with the test\n  steps:\n"
+        "  - t32.record: {variables: [Low_Beam]}\n"
+        "- id: A-007\n  title: so a new one can start, and goes on after a power cycle\n  steps:\n"
+        "  - t32.record: {variables: [Supply_Voltage]}\n"
+        "  - use: start\n"
+        "  - t32.recorded: {variable: Supply_Voltage, reaches: 13.5}\n",
+    )
+    result = files.run()
+    tests = {test.id: test for test in result.tests}
+    assert [t.verdict for t in result.tests] == [
+        "passed", "failed", "failed", "error", "error", "passed", "passed",
+    ], [t.reason for t in result.tests]  # fmt: skip
+    (speed,) = [
+        m
+        for s in tests["A-001"].steps
+        for m in s.measurements
+        if m.name.endswith("recorded") and m.name.startswith("Vehicle_Speed")
+    ]
+    assert (speed.value, speed.verdict) == (50, "passed") and len(speed.samples) > 3
+    assert "Vehicle_Speed is 50 after" in tests["A-002"].reason
+    assert "expected at most 40" in tests["A-002"].reason
+    assert "Low_Beam is never 1, only 0 to 0" in tests["A-003"].reason
+    assert "Door_State was not recorded, but Low_Beam" in tests["A-004"].reason
+    assert "not recorded, but nothing" in tests["A-005"].reason
+
+
+def test_a_recording_needs_limits_and_a_possible_period(files):
+    for step, problem in (
+        ("t32.recorded: {variable: Low_Beam}", "needs min, max or reaches"),
+        ("t32.record: {variables: [Low_Beam], period: 1ms}", "greater than or equal to 0.005"),
+        ("t32.record: {variables: [Low_Beam, Low_Beam]}", "each variable only once"),
+    ):
+        files.tests(f"tests:\n- {{id: A-001, title: t, steps: [{{{step}}}]}}")
+        (planned,) = files.plan()
+        assert planned.status == "invalid" and problem in planned.reason
+
+
+def test_a_recorded_value_that_is_not_a_number_is_never_within_limits():
+    from types import SimpleNamespace
+
+    from ecu_smoke.steps.t32 import T32Recorded
+
+    samples = {"Speed": [(0.0, 1.0), (0.01, float("nan")), (0.02, 1.0)]}
+    ctx = SimpleNamespace(recorded=samples, measure=lambda *_: None)
+    with pytest.raises(CheckFailed, match="Speed is nan after 10 ms"):
+        T32Recorded(variable="Speed", max=5).run(ctx)

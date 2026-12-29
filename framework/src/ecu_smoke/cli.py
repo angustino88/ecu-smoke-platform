@@ -62,6 +62,7 @@ def _parser() -> argparse.ArgumentParser:
     spec.add_argument("-p", "--project", type=Path, help="also the tests of this project")
     spec.add_argument("-o", "--output", type=Path)
     add("check", "Asks every device of a bench who it is", "project", "bench", "run")
+    add("scan", "Lists what is connected to this PC, with the settings for a bench file")
     e2e = add("e2e", "Lists the E2E profiles, or checks the protection of a project with frames")
     e2e.add_argument("-p", "--project", type=Path, help="lists its protected messages")
     e2e.add_argument("message", nargs="?", help="name of a protected message")
@@ -282,6 +283,15 @@ def _check(args) -> int:
     for name, text, works in found:
         print(f"{'ok' if works else 'FAILED':7} {name}: {text}")
     return 0 if all(works for *_, works in found) else 1
+
+
+def _scan(args) -> int:
+    from ecu_smoke.scan import scan
+
+    for kind, found in scan().items():
+        print(f"{kind}:")
+        print("\n".join(f"  {name}\n    {settings}" for name, settings in found) or "  nothing")
+    return 0
 
 
 def _steps(args) -> int:
