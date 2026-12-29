@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from ecu_smoke.can.database import Database, load_databases
 from ecu_smoke.errors import NotSetUp, SpecError
+from ecu_smoke.spec.adjust import adjusted
 from ecu_smoke.spec.files import TestSet, problems
 from ecu_smoke.spec.models import BenchConfig, ListSource, Pipeline, Project, Stage, TestCase
 from ecu_smoke.spec.variables import has_saved, resolve
@@ -41,6 +42,8 @@ class PlannedTest:
     steps: list[PlannedStep] = field(default_factory=list)
     teardown: list[PlannedStep] = field(default_factory=list)
     needs: set[str] = field(default_factory=set)
+    layer: str = ""
+    adjusted: list[str] = field(default_factory=list)  # reasons, with the layer that has decided
 
     @property
     def key(self) -> str:
@@ -97,6 +100,17 @@ def capabilities(bench: BenchConfig) -> set[str]:
     return found
 
 
+def _cannot(missing: set[str], planned: Iterable[PlannedStep], bench: BenchConfig) -> str:
+    """Why the bench is not enough. Empty: it is"""
+    if missing:
+        return f"the bench has no {', '.join(sorted(missing))}"
+    for step in planned:
+        reason = step.model.missing(bench) if step.model else ""
+        if reason := reason or _cannot(set(), step.children, bench):
+            return reason
+    return ""
+
+
 @dataclass
 class PlannedStage:
     stage: Stage
@@ -118,9 +132,15 @@ class Planner:
         self.project = project
         self._in_pipeline = False
         self.databases = load_databases(project) if databases is None else databases
-        self._scope = project.values | {"build": project.build | (build or {})}
+        defaults = {k: p.default for k, p in tests.parameters.items() if p.default is not None}
+        self._scope = defaults | project.values | {"build": project.build | (build or {})}
 
     def rows(self, name: str) -> list[dict[str, Any]]:
+        fields = self.tests.lists[name].fields if name in self.tests.lists else {}
+        defaults = {k: p.default for k, p in fields.items() if p.default is not None}
+        return [defaults | row for row in self._rows(name)]
+
+    def _rows(self, name: str) -> list[dict[str, Any]]:
         source = self.project.lists.get(name)
         if isinstance(source, ListSource):
             source = self._from_database(source)
@@ -177,43 +197,59 @@ class Planner:
         if bench:
             has = capabilities(bench)
             for planned in result:
-                missing = planned.needs - has
-                if planned.status == "ready" and missing:
-                    planned.status = "not set up"
-                    planned.reason = f"the bench has no {', '.join(sorted(missing))}"
+                parts = [*planned.setup, *planned.steps, *planned.teardown]
+                reason = _cannot(planned.needs - has, parts, bench)
+                if planned.status == "ready" and reason:
+                    planned.status, planned.reason = "not set up", reason
         return result
 
     def _test(self, test: TestCase, level: str) -> list[PlannedTest]:
-        if level == "smoke" and test.level != "smoke" and not test.smoke_if:
-            return []
-        if reason := self.project.skip.get(test.id):
-            return [PlannedTest(test, status="skipped", reason=reason)]
-        if not test.for_each:
-            return [self._one(test, {})]
-        try:
-            rows = self.rows(test.for_each)
-        except NotSetUp as error:
-            return [PlannedTest(test, status="not set up", reason=str(error))]
-        except SpecError as error:
-            return [PlannedTest(test, status="invalid", reason=str(error))]
-        if level == "smoke" and test.level != "smoke":
-            rows = [row for row in rows if row.get(str(test.smoke_if))]
-        return [self._one(test, row, number) for number, row in enumerate(rows, 1)]
+        rows: list[dict[str, Any]] = [{}]
+        whole, _ = self._changed(test)
+        if test.for_each and whole.status == "ready":
+            try:
+                rows = self.rows(test.for_each)
+            except NotSetUp as error:
+                whole.status, whole.reason = "not set up", str(error)
+            except SpecError as error:
+                whole.status, whole.reason = "invalid", str(error)
+        if whole.status != "ready":
+            in_smoke = whole.test.level == "smoke" or test.smoke_if
+            return [whole] if level == "full" or in_smoke else []
+        result = []
+        for number, row in enumerate(rows, 1):
+            planned, values = self._changed(test, str(row.get("name", number)) if row else "")
+            in_smoke = planned.test.level == "smoke" or row.get(str(test.smoke_if))
+            if level == "smoke" and not in_smoke:
+                continue
+            if planned.status == "ready":
+                self._fill(planned, self._scope | values | {"row": row})
+            result.append(planned)
+        return result
 
-    def _one(self, test: TestCase, row: dict[str, Any], number: int = 0) -> PlannedTest:
-        planned = PlannedTest(test, str(row.get("name", number)) if row else "")
-        scope = self._scope | {"row": row}
+    def _changed(self, test: TestCase, row: str = "") -> tuple[PlannedTest, dict[str, Any]]:
+        """With what the customer and the project have decided about it, and its own values"""
+        found = adjusted(test, self.project, self.tests.team(test.id), row)
+        planned = PlannedTest(found.test, row, adjusted=found.reasons)
+        planned.layer = self.tests.layer.get(test.id, "")
+        if new := self.tests.replaced.get(test.id):
+            found.skip = f"replaced by {new} of {self.tests.layer[new]}"
+        if found.skip:
+            planned.status, planned.reason = "skipped", found.skip
+        return planned, found.values
+
+    def _fill(self, planned: PlannedTest, scope: dict[str, Any]) -> None:
+        test, needs = planned.test, planned.needs
         try:
-            first = self._steps(self.tests.before.get(test.id, []), scope, planned.needs, "before")
-            planned.setup = first + self._steps(test.setup, scope, planned.needs, "setup")
-            planned.steps = self._steps(test.steps, scope, planned.needs, "steps")
-            planned.teardown = self._steps(test.teardown, scope, planned.needs, "teardown")
+            first = self._steps(self.tests.before.get(test.id, []), scope, needs, "before")
+            planned.setup = first + self._steps(test.setup, scope, needs, "setup")
+            planned.steps = self._steps(test.steps, scope, needs, "steps")
+            planned.teardown = self._steps(test.teardown, scope, needs, "teardown")
         except NotSetUp as error:
             reason = str(error).replace("row.", f"{test.for_each}.", 1)
             planned.status, planned.reason = "not set up", reason
         except SpecError as error:
             planned.status, planned.reason = "invalid", str(error)
-        return planned
 
     # ---- Pipelines
 
@@ -246,10 +282,10 @@ class Planner:
                 planned.status, planned.reason = "invalid", str(error)
             finally:
                 self._in_pipeline = False
-            missing = planned.needs - capabilities(bench) if bench else set()
-            if planned.status == "ready" and missing:
-                planned.status = "not set up"
-                planned.reason = f"the bench has no {', '.join(sorted(missing))}"
+            if bench and planned.status == "ready":
+                reason = _cannot(planned.needs - capabilities(bench), planned.steps, bench)
+                if reason:
+                    planned.status, planned.reason = "not set up", reason
         return result
 
     # ---- Steps
@@ -277,6 +313,8 @@ class Planner:
         name, args = split_step(raw)
         if name == "use":
             return self._block(args, scope, needs, here, depth)
+        if name == "each":
+            return self._each(args, scope, needs, here, depth)
         if name in ("group", "repeat"):
             outer = resolve({k: v for k, v in args.items() if k != "steps"}, scope)
             inner = args.get("steps")
@@ -304,6 +342,19 @@ class Planner:
         needs |= model.needs(self.project)
         model.check(self.project, self.databases)
         return PlannedStep(name, args, model)
+
+    def _each(self, args, scope, needs, here: str, depth: int) -> PlannedStep:
+        """Every entry is planned now, so a wrong one is found before the run."""
+        inner = args.get("steps")
+        given = {"of": resolve(args.get("of"), scope), "steps": inner}
+        validate("each", args | given)
+        parts = []
+        for number, item in enumerate(given["of"], 1):
+            mine = scope | {"item": item}
+            title = resolve(args.get("title") or str(item.get("name", number)), mine)
+            children = self._steps(inner, mine, needs, f"{here}.each[{number}]", depth + 1)
+            parts.append(PlannedStep("group", {"title": title}, None, children))
+        return PlannedStep("group", {"title": steps()["each"].text(given)[0]}, None, parts)
 
     def _block(self, args, scope, needs, here: str, depth: int) -> PlannedStep:
         block_name = args.get("block")

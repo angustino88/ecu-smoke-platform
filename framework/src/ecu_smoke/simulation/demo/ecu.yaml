@@ -20,11 +20,15 @@ variables:
   Door_State: 1
   Low_Beam: 0
   Reset_Counter: 0
+  Cpu_Load: 41
+  Stack_Free: 512
   Test_Motor_Current: 2
   Test_Lamp_Left: 1
   Test_Lamp_Right: 1
   Test_Lamp_Rear: 1
   Motor_Off: 0
+  Fault_Motor_Current: 0       # what the monitors have found, before it gets to the fault memory
+  Fault_Speed_High: 0
   Supply_Voltage: 0
 
 received:
@@ -38,6 +42,7 @@ sent:
 
 identifiers:
   0xF195: {text: 1.4.2}
+  0xF187: {text: DEMO-0016-7}        # part number, the last digit is a check digit
   0xF190: {text: WDEMO000000000001, writable: true, level: 1}
   0x0110: {data: 00 10, writable: true, level: 1}
   0x0101: {variable: Test_Motor_Current}
@@ -49,9 +54,11 @@ outputs:
 
 monitors:
   - {dtc: 0x9A0113, variable: Test_Motor_Current, above: 20, debounce: 300ms, confirm: 2, heal: 3,
-     age: 2, priority: 1, freeze_frame: [0x0101, 0x0102], reaction: Motor_Off, needs_voltage: 9}
+     age: 2, priority: 1, freeze_frame: [0x0101, 0x0102], reaction: Motor_Off,
+     state: Fault_Motor_Current, needs_voltage: 9}
   - {dtc: 0x9B0111, variable: Test_Lamp_Left, below: 0.5, heal: 2, age: 2}
   - {dtc: 0x9B0211, variable: Test_Lamp_Right, below: 0.5}
   - {dtc: 0x9B0311, variable: Test_Lamp_Rear, below: 0.5, priority: 11}
+  - {dtc: 0x9C0129, variable: Vehicle_Speed, above: 300, debounce: 200ms, state: Fault_Speed_High}
   - {dtc: 0xC10000, priority: 5, debounce: 50ms}
   - {dtc: 0xC00100, priority: 5, debounce: 0ms}

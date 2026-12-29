@@ -348,6 +348,68 @@ class CanProtection(_Receives):
         )
 
 
+@step("can.load")
+class CanLoad(_Bus):
+    """Measures how busy the bus is: with every stuff bit, and with the messages of this PC"""
+
+    max: float = Field(gt=0, le=100, description="%")
+    time: Duration = Field("2s", validate_default=True)
+    slow = True
+
+    def run(self, ctx: Context):
+        channel, start = self.channel(ctx), time.monotonic()
+        channel.start_load()
+        try:
+            ctx.sleep(self.time)
+        finally:
+            busy, ecu = channel.end_load()
+            took = time.monotonic() - start
+        whole, own = busy / took * 100, ecu / took * 100
+        name = self.bus_name(ctx.project)
+        ctx.measure(f"{name}: bus load", whole, "%", high=self.max)
+        ctx.measure(f"{name}: bus load by the ECU", own, "%")
+        measured = f"{whole:.1f} %, of which {own:.1f} % by the ECU"
+        if whole > self.max:
+            raise CheckFailed(f"{measured}. Expected at most {self.max:g} %")
+        return measured
+
+    @classmethod
+    def text(cls, a):
+        return f"Measure the bus load for {a.get('time', '2s')}", f"At most {a['max']} %"
+
+
+@step("can.unknown")
+class CanUnknown(_Bus):
+    """Checks that the ECU sends only messages that the database gives it. Answers of the diagnosis
+    are allowed."""
+
+    time: Duration = Field("2s", validate_default=True)
+    allowed: list[CanId] = Field([], description="More IDs, such as those of XCP")
+    slow = True
+
+    def run(self, ctx: Context):
+        channel, start = self.channel(ctx), time.monotonic()
+        if not channel.database:
+            raise NotSetUp(f"{channel.name} has no database")
+        ctx.sleep(self.time)
+        uds = ctx.project.uds
+        known = {m.frame_id for m in channel.database.sent} | set(self.allowed)
+        known |= {uds.response_id} if uds else set()
+        found = channel.received_ids(start)
+        wrong = []
+        for can_id in sorted(set(found) - known):
+            name, _ = channel.database.describe(can_id, b"")
+            wrong.append(f"{hexa(can_id, 3)}{f' ({name} of another ECU)' if name else ''}")
+        ctx.measure(f"{channel.name}: unknown IDs", len(wrong), high=0)
+        if wrong:
+            raise CheckFailed(f"the ECU sends {', '.join(wrong)}, which is not in the database")
+        return f"{len(found)} IDs, all of them are known"
+
+    @classmethod
+    def text(cls, a):
+        return f"Watch all messages of the ECU for {a.get('time', '2s')}", "All are in the database"
+
+
 @step("can.restart")
 class CanRestart(_Bus):
     """Restarts the CAN interface of the PC, which also sees a short circuit of the bus"""

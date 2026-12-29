@@ -79,9 +79,9 @@ def _open(folder: Folder) -> tuple[Bench, Planner, dict[str, Any]]:
     payload = folder.payload
     assets = Path(payload["assets"])
     file = assets / "projects" / payload["project"] / "project.yaml"
-    project = load_project(file, payload.get("data"))
+    project = load_project(file, payload.get("data"), [assets / "platform"])
     more = TestFile.model_validate(payload["tests"]) if payload.get("tests") else None
-    tests = load_tests([assets / "platform"], project, more)
+    tests = load_tests(project, more)
     build = payload.get("build_values") or {}
     bench = Bench(find_bench(assets, payload["bench"]), project, folder.path)
     return bench, Planner(tests, project, build), build

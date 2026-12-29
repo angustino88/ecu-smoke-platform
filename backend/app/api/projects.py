@@ -3,10 +3,15 @@
 from typing import Any, Literal
 
 from ecu_smoke.engine.plan import PlannedTest
-from ecu_smoke.report.spec import rows
+from ecu_smoke.report.spec import document, rows
+from ecu_smoke.spec import explain
+from ecu_smoke.spec.adjust import adjusted
+from ecu_smoke.spec.links import link
 from ecu_smoke.spec.models import TestCase
+from ecu_smoke.spec.usage import hints
 from ecu_smoke.steps import steps
 from fastapi import APIRouter, Query
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 from sqlalchemy import func, select
 
@@ -16,6 +21,7 @@ from app.services import assets, builds, documents
 from app.services.errors import NotFound
 
 router = APIRouter(tags=["projects"])
+PARTS = ("values", "lists", "skip", "adjust", "references")  # that the page Project data edits
 
 
 class Content(BaseModel):
@@ -39,8 +45,10 @@ def all_steps(_: Viewer) -> list[dict]:
 @router.get("/projects")
 def projects(_: Viewer, s: Db) -> dict:
     snapshot = assets.current(s)
+    # An older server has loaded this commit, and the next sync adds what it did not know.
+    empty: dict[str, Any] = {"layers": [], "components": {}}
     return {
-        "projects": [{"name": n, **p} for n, p in snapshot.content["projects"].items()],
+        "projects": [{"name": n, **empty, **p} for n, p in snapshot.content["projects"].items()],
         "platform": snapshot.content["platform"],
         "problems": snapshot.content["problems"],
         "commit": snapshot.id,
@@ -49,6 +57,10 @@ def projects(_: Viewer, s: Db) -> dict:
 
 
 # ---- Tests
+
+
+def _links(references: list[str], links: dict[str, str]) -> dict[str, str]:
+    return {name: url for name in references if (url := link(name, links))}
 
 
 def _planned(planned: PlannedTest) -> dict:
@@ -64,20 +76,23 @@ def _planned(planned: PlannedTest) -> dict:
         "references": planned.test.references,
         "tags": planned.test.tags,
         "owner": planned.test.owner,
+        "layer": planned.layer,
+        "adjusted": planned.adjusted,
     }
-
-
-def _origin(name: str, project_planner) -> Literal["platform", "file", "web"]:
-    source = str(project_planner.tests.source[name])
-    if source == "web":
-        return "web"
-    return "platform" if "/platform/" in source else "file"
 
 
 @router.get("/projects/{project}/tests")
 def tests(project: str, _: Viewer, s: Db) -> list[dict]:
+    return [_planned(p) for p in documents.planner(s, assets.current(s), project).plan()]
+
+
+@router.get("/projects/{project}/specification", response_class=HTMLResponse)
+def specification(project: str, _: Viewer, s: Db) -> HTMLResponse:
+    """All tests in words, as one page to print or to send"""
     planner = documents.planner(s, assets.current(s), project)
-    return [_planned(p) | {"origin": _origin(p.test.id, planner)} for p in planner.plan()]
+    policy = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+    page = document(planner.tests, planner.project)
+    return HTMLResponse(page, headers={"Content-Security-Policy": policy})
 
 
 def as_written(test: TestCase) -> dict[str, Any]:
@@ -93,22 +108,31 @@ def test(project: str, name: str, _: Viewer, s: Db) -> dict:
     planner = documents.planner(s, assets.current(s), project)
     if name not in planner.tests.tests:
         raise NotFound(f"There is no test {name}.")
-    found = planner.tests.tests[name]
-    document = documents.find(s, "test", project, name)
+    found, own = planner.tests.tests[name], planner.project.own
+    saved = documents.find(s, "test", project, name)
+    results = planner.plan(only=[name])
+    references = adjusted(found, planner.project).test.references
     parts = [("before", planner.tests.before.get(name, []) + found.setup), ("steps", found.steps)]
     parts += [("after", found.teardown)]
     return {
         "content": as_written(found),
-        "origin": _origin(name, planner),
-        "version": document.version if document else None,
-        "changed_by": document.changed_by if document else None,
-        "changed_at": document.changed_at if document else None,
+        "layer": planner.tests.layer[name],
+        "team": found.owner or planner.tests.team(name),
+        "version": saved.version if saved else None,
+        "changed_by": saved.changed_by if saved else None,
+        "changed_at": saved.changed_at if saved else None,
+        "values": explain.used_by(planner.tests, found, planner.project),
+        "adjusted": adjusted(found, planner.project).reasons,
+        "own": {part: (own.get(part) or {}).get(name) for part in ("adjust", "skip", "references")},
+        "replaced_by": planner.tests.replaced.get(name),
+        "references": references,
+        "links": _links(references, planner.project.reference_links),
         "specification": [
             {"part": part, "place": place, "action": text, "expected": expected}
             for part, raw in parts
             for place, text, expected in rows(planner.tests, raw)
         ],
-        "results": [_planned(p) for p in planner.plan(only=[name])],
+        "results": [_planned(p) for p in results],
     }
 
 
@@ -116,17 +140,17 @@ def test(project: str, name: str, _: Viewer, s: Db) -> dict:
 def save_test(project: str, name: str, body: Content, user: Tester, s: Db) -> dict:
     content = body.content | {"id": name}
     planned = documents.check_test(s, user, project, content)
-    document = documents.save(s, user, "test", project, name, content, body.version)
+    saved = documents.save(s, user, "test", project, name, content, body.version)
     s.commit()
-    return {"version": document.version, "results": [_planned(p) for p in planned]}
+    return {"version": saved.version, "results": [_planned(p) for p in planned]}
 
 
 @router.delete("/projects/{project}/tests/{name}", status_code=204)
 def remove_test(project: str, name: str, user: Tester, s: Db) -> None:
-    document = documents.find(s, "test", project, name)
-    if not document:
+    saved = documents.find(s, "test", project, name)
+    if not saved:
         raise NotFound("Only tests from the web page can be deleted here.")
-    documents.remove(s, user, document)
+    documents.remove(s, user, saved)
     s.commit()
 
 
@@ -154,28 +178,19 @@ def check(project: str, body: Check, user: Tester, s: Db) -> list[dict]:
 @router.get("/projects/{project}/data")
 def data(project: str, _: Viewer, s: Db) -> dict:
     planner = documents.planner(s, assets.current(s), project)
-    document = documents.find(s, "data", project, documents.DATA)
-    needed: dict[str, dict] = {}
-    for item in planner.tests.tests.values():
-        for name, about in item.data.items():
-            if name.split(".")[0] in ("build", "uds"):
-                continue  # from the build and from the project file
-            entry = needed.setdefault(name, {"name": name, "about": about, "tests": []})
-            entry["tests"].append(item.id)
-    current = planner.project
+    saved = documents.find(s, "data", project, documents.DATA)
+    found, current = planner.tests, planner.project
     return {
-        "content": {
-            "values": current.values,
-            "lists": {
-                name: rows if isinstance(rows, list) else rows.model_dump(exclude_defaults=True)
-                for name, rows in current.lists.items()
-            },
-            "skip": current.skip,
-        },
-        "version": document.version if document else None,
-        "changed_by": document.changed_by if document else None,
-        "changed_at": document.changed_at if document else None,
-        "needed": list(needed.values()),
+        # Only what the project says itself. What its layers say is in `values` and `lists`.
+        "content": {part: current.own.get(part) or {} for part in PARTS},
+        "version": saved.version if saved else None,
+        "changed_by": saved.changed_by if saved else None,
+        "changed_at": saved.changed_at if saved else None,
+        "layers": explain.layers(found, current),
+        "values": explain.values(found, current),
+        "lists": explain.lists(found, current),
+        "changes": explain.changes(found, current),
+        "hints": hints(found, current),
         "writable": current.writable.model_dump(),
     }
 
@@ -183,17 +198,17 @@ def data(project: str, _: Viewer, s: Db) -> dict:
 @router.put("/projects/{project}/data")
 def save_data(project: str, body: Content, user: Tester, s: Db) -> dict:
     planned = documents.check_data(s, user, project, body.content)
-    document = documents.save(s, user, "data", project, documents.DATA, body.content, body.version)
+    saved = documents.save(s, user, "data", project, documents.DATA, body.content, body.version)
     s.commit()
-    return {"version": document.version, "results": [_planned(p) for p in planned]}
+    return {"version": saved.version, "results": [_planned(p) for p in planned]}
 
 
 @router.delete("/projects/{project}/data", status_code=204)
 def remove_data(project: str, user: Tester, s: Db) -> None:
     """The project file counts again."""
-    document = documents.find(s, "data", project, documents.DATA)
-    if document:
-        documents.remove(s, user, document)
+    saved = documents.find(s, "data", project, documents.DATA)
+    if saved:
+        documents.remove(s, user, saved)
         s.commit()
 
 
@@ -225,7 +240,7 @@ def names(project: str, _: Viewer, s: Db, q: str = Query("", max_length=100)) ->
         "commands": sorted(planner.project.commands),
         "profiles": sorted(planner.project.flash),
         "blocks": {n: b.inputs for n, b in planner.tests.blocks.items()},
-        "values": sorted(planner.project.values),
+        "values": sorted({*planner.project.values, *planner.tests.parameters}),
         "lists": sorted(planner.project.lists),
         "components": sorted({t.component for t in planner.tests.tests.values()}),
     }
@@ -262,10 +277,10 @@ def history(project: str, _: Viewer, s: Db, runs: int = Query(20, ge=1, le=100))
 
 @router.get("/documents/{kind}/{project}/{name}/versions")
 def versions(kind: str, project: str, name: str, _: Viewer, s: Db) -> list[dict]:
-    document = s.scalar(select(Document).filter_by(kind=kind, project=project, name=name))
-    if not document:
+    saved = s.scalar(select(Document).filter_by(kind=kind, project=project, name=name))
+    if not saved:
         return []
-    found = select(Revision).filter_by(document_id=document.id).order_by(Revision.version.desc())
+    found = select(Revision).filter_by(document_id=saved.id).order_by(Revision.version.desc())
     return [
         {"version": r.version, "by": r.changed_by, "at": r.changed_at, "content": r.content}
         for r in s.scalars(found.limit(100))

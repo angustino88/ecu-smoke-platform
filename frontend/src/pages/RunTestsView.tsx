@@ -10,25 +10,30 @@ import { ReviewBox } from './ReviewBox'
 import { TestHistory } from './TestHistory'
 
 type Row = Test & { result?: RunTest }
+/** In the address, for a test without an owner */
+export const NOBODY = '-'
 
 /** The list of tests on the left, one test on the right. Failures come first. */
 export function RunTestsView({ run, live, results, now }: { run: Run; live: Live; results?: RunTest[]; now: number }) {
   const [query, setQuery] = useQueryState()
   const list = useRef<HTMLElement>(null)
   const only = query.get('only') ?? ''
+  const team = query.get('team')
   const search = (query.get('q') ?? '').toLowerCase()
   const byKey = new Map(results?.map((r) => [r.key, r]))
   const rows: Row[] = [...live.tests.values()].map((t) => ({ ...t, result: byKey.get(t.id) }))
+  const teamOf = (t: Row) => t.result?.owner || t.owner || NOBODY
+  const teams = [...new Set(rows.map(teamOf))].toSorted()
   const failed = rows.filter(isBad)
   const found = rows.filter((t) =>
-    `${t.id} ${t.title}`.toLowerCase().includes(search) &&
+    `${t.id} ${t.title}`.toLowerCase().includes(search) && (!team || teamOf(t) === team) &&
     (!only || (only === 'failed' ? isBad(t) : only === 'open' ? isBad(t) && t.result && !t.result.cause : t.result?.change === only)))
   const stages = new Set(rows.map((t) => t.stage)).size
   const groups = Map.groupBy(found, (t) => (stages > 1 ? `${t.stage}: ${t.component}` : t.component))
   for (const [component, tests] of groups) groups.set(component, tests.toSorted((a, b) => Number(isBad(b)) - Number(isBad(a))))
   const shown = [...groups.values()].flat() // in the order of the list, for the keys
   const wanted = query.get('test')
-  const place = wanted && (live.tests.has(wanted) || live.stages.some((s) => s.key === wanted)) ? wanted : (search || only ? shown[0]?.key : null) ?? first(live)
+  const place = wanted && (live.tests.has(wanted) || live.stages.some((s) => s.key === wanted)) ? wanted : (search || only || team ? shown[0]?.key : null) ?? first(live)
   const test = rows.find((t) => t.key === place)
   const part: Part | undefined = test ?? live.stages.find((s) => s.key === place)
   const choose = (key: string | undefined) => { if (key) setQuery({ test: key }) }
@@ -57,6 +62,9 @@ export function RunTestsView({ run, live, results, now }: { run: Run; live: Live
           ...(open || only === 'open' ? [{ key: 'open', title: 'To review', count: open }] : []),
           ...(['', 'failed', 'open'].includes(only) ? [] : [{ key: '…', title: only[0]!.toUpperCase() + only.slice(1) }]),
         ]} />
+        {(teams.length > 1 || team) && <select aria-label="Owner" value={team ?? ''} onChange={(event) => setQuery({ team: event.target.value, test: null })}>
+          <option value="">Tests of all teams</option>{[...new Set([...teams, ...(team ? [team] : [])])].map((name) => <option key={name} value={name}>{name === NOBODY ? 'Nobody is named' : name}</option>)}
+        </select>}
       </div>
       <nav className="list" ref={list} aria-label="Tests">
         {!shown.length && <p className="soft" style={{ padding: 12 }}>No test fits.</p>}

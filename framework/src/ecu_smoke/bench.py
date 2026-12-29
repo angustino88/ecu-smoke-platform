@@ -34,6 +34,7 @@ class Bench:
         self.simulation = None
         self.buses: dict[str, CanChannel] = {}
         self._uds: UdsClient | None = None
+        self._voltages: dict[str, float] = {}  # that were set last
         self.databases = load_databases(project)
         if project.uds and project.uds.bus not in config.buses:
             raise SpecError(f"bench {config.bench} has no bus {project.uds.bus}")
@@ -187,6 +188,11 @@ class Bench:
                 f"{rail.min_voltage:g} to {rail.max_voltage:g} V"
             )
         self._power(rail).set_output(rail.channel, voltage, rail.current)
+        self._voltages[name] = voltage
+
+    def set_voltage_of(self, name: str) -> float:
+        """What the supply was told last"""
+        return self._voltages.get(name, self.rail(name).voltage)
 
     def power_on(self, names: list[str] | None = None) -> None:
         for name in self.config.rails if names is None else names:

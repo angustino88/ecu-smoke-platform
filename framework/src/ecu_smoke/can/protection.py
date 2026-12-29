@@ -5,7 +5,6 @@ have all of its examples. docs/e2e.md shows how a project uses them, and how it 
 protection of a manufacturer.
 """
 
-import importlib.util
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cached_property
@@ -17,6 +16,7 @@ from cantools.database.can import Message, Signal
 from ecu_smoke.can.crc import CRC8_H2F, CRC8_P01, CRC16, CRC32_J1939, CRC32_P4, CRC64, Crc
 from ecu_smoke.can.formula import Formula, Value
 from ecu_smoke.errors import SpecError
+from ecu_smoke.spec.functions import Find, find_function, load_function
 from ecu_smoke.spec.models import OwnProfile, Protection
 
 # Not a `type`, so that the form of the web page gets the list itself
@@ -218,11 +218,11 @@ class Protector:
         message: Message,
         config: Protection,
         own: dict[str, OwnProfile] | None = None,
-        folder: Path = Path("."),
+        find: Find = Path,
     ) -> None:
         self.message = message
         self.config = config
-        self.folder = folder
+        self.find = find
         self.checksum: Place | None = None
         self.counter: Place | None = None
         self.lowest = self.highest = 0
@@ -377,9 +377,10 @@ class Protector:
             return
         self.checksum = self._signal(config.checksum)
         if profile.python:
-            file = profile.python.rpartition(":")[0]
-            if not file or not (self.folder / file).is_file():
-                raise self._wrong(f"write file.py:function. There is no file {file!r}")
+            try:
+                find_function(profile.python, self.find)
+            except SpecError as error:
+                raise self._wrong(str(error)) from error
             return
         formula = self._formula
         known = set(self._values(bytes(self.message.length), 0, self.ids))
@@ -402,15 +403,10 @@ class Protector:
     def _function(self) -> Callable[[bytes, dict[str, Value]], int]:
         """Loaded when a run needs it, so that nothing of a project runs on the server."""
         assert self.own and self.own.python
-        file, _, name = self.own.python.rpartition(":")
-        spec = importlib.util.spec_from_file_location(Path(file).stem, self.folder / file)
-        if not spec or not spec.loader:
-            raise self._wrong(f"{file} is not a Python file")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        if not callable(function := getattr(module, name, None)):
-            raise self._wrong(f"{file} has no function {name}")
-        return function
+        try:
+            return load_function(self.own.python, self.find)
+        except SpecError as error:
+            raise self._wrong(str(error)) from error
 
     def _values(self, frame: bytes, counter: int, ids: tuple[int, ...]) -> dict[str, Value]:
         """What a formula and a function can use besides the bytes"""

@@ -1,5 +1,7 @@
 """The files that people write: test cases, blocks, projects and benches."""
 
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -13,6 +15,14 @@ RawStep = Annotated[
 ]
 Steps = list[RawStep]
 TestId = Annotated[str, Field(pattern=r"^[A-Z][A-Z0-9]*(-[A-Z0-9]+)*-\d{3}$")]
+Choice = Annotated[
+    str, Field(pattern=r"^[A-Z*][A-Z0-9*-]*(\[.+\])?$", examples=["COM-*", "FM-002[LampOpen]"])
+]
+"""One test, one row of it, or several with a star"""
+Reason = Annotated[str, Field(min_length=5)]
+Name = Annotated[str, Field(pattern=r"^[A-Za-z_]\w*$")]
+Version = Annotated[str, Field(examples=[">=1.2,<2"])]
+Url = Annotated[str, Field(pattern=r"^https?://[^\s]+$")]
 
 
 class Model(BaseModel):
@@ -45,6 +55,9 @@ class TestCase(Model):
     )
     before_each: bool = Field(True, description="Run the steps `before_each` of the test set first")
     timeout: Duration = Field("2min", validate_default=True)
+    replaces: TestId | None = Field(
+        None, description="Test of a layer below that this one replaces. It does not run then"
+    )
     setup: Steps = []
     steps: Annotated[Steps, Field(min_length=1)]
     teardown: Steps = []
@@ -60,24 +73,84 @@ class Block(Model):
 
     description: str = ""
     inputs: dict[str, Any] = Field({}, description="Inputs with their default. null: required")
+    replaces: Reason | None = Field(
+        None, description="Why it replaces the block of a layer below. That one stays as name@layer"
+    )
     steps: Annotated[Steps, Field(min_length=1)]
+
+
+type ParameterType = Literal[
+    "any", "number", "count", "time", "text", "flag", "bytes", "did", "dtc", "dtcs", "message",
+    "signal", "variable", "rail", "line", "steps", "group", "rows",
+]  # fmt: skip
+
+
+class Parameter(Model):
+    """A value that tests use and a project gives. With its type, a mistake is found before the
+    run, and people see what to fill in."""
+
+    type: ParameterType = "any"
+    about: str = Field("", description="What to fill in")
+    unit: str = ""
+    default: Any = Field(None, description="Counts until a layer or the project says otherwise")
+    min: float | None = Field(None, description="For numbers. Of a time: in seconds")
+    max: float | None = None
+    choices: list[Any] = []
+    needed: bool = Field(False, description="Of a row: it is wrong without this field")
+    fields: dict[Name, Parameter] = Field({}, description="Of a group or of rows")
+
+    @model_validator(mode="after")
+    def _fits(self) -> Parameter:
+        if self.fields and self.type not in ("group", "rows"):
+            raise ValueError("only a group and rows have fields")
+        return self
+
+
+class Rows(Model):
+    """A list of the project. A test with `for_each` runs once for each of its rows."""
+
+    about: str = ""
+    fields: dict[Name, Parameter] = {}
 
 
 class TestFile(Model):
     __test__ = False
 
+    parameters: dict[Name, Parameter] = Field({}, description="Values that the tests use")
+    lists: dict[Name, Rows] = Field({}, description="Lists that the tests use")
     blocks: dict[str, Block] = {}
     tests: list[TestCase] = []
 
 
 class SetInfo(Model):
-    """set.yaml, at the top of a folder with tests."""
+    """set.yaml, at the top of the folder of a layer. See docs/layers.md."""
 
     name: str
     version: Annotated[str, Field(pattern=r"^\d+\.\d+\.\d+$")]
+    team: str = Field("", description="Who looks first when one of its tests fails")
+    needs: dict[str, Version] = Field(
+        {}, description="`framework` or the folder of another layer, and its version: >=1.2,<2"
+    )
     components: dict[str, str] = Field({}, description="Short name and full name")
     gate: str | None = Field(None, description="Component whose failure stops the rest of the run")
-    before_each: Steps = []
+    before_each: Steps = Field([], description="Without it: as in the layer below")
+
+
+@dataclass
+class Layer:
+    """A folder with tests, blocks and defaults that several projects share"""
+
+    key: str  # name of the folder
+    folder: Path
+    info: SetInfo
+    defaults: dict[str, Any] = field(default_factory=dict)
+
+
+def giver(origin: Mapping[str, str], place: str) -> str:
+    """Who has given a value, or everything around it. Empty: nobody"""
+    while place and place not in origin:
+        place = place.rpartition(".")[0]
+    return origin.get(place, "")
 
 
 # ---- Pipeline
@@ -236,10 +309,32 @@ class Writable(Model):
     routines: list[Did] = []
 
 
+class Adjustment(Model):
+    """Changes a test of a layer below without a copy, so that it still gets all improvements."""
+
+    reason: Reason
+    level: Literal["smoke", "full"] | None = None
+    timeout: Duration | None = None
+    owner: str | None = None
+    values: dict[str, Any] = Field({}, description="Other values, only for these tests")
+    setup: Steps = Field([], description="More steps before those of the test")
+    teardown: Steps = Field([], description="More steps after those of the test")
+
+
 class Project(Model):
+    """project.yaml. A layer can have the same content, without the names, in its defaults.yaml."""
+
     project: str
     title: str = ""
-    platform_tests: str | None = Field(None, description="Version of the test set, such as 1.0.0")
+    layers: list[str] = Field(
+        [], description="Folders of layers above the platform tests, such as ../../customers/oem-a"
+    )
+    needs: dict[str, Version] = Field(
+        {}, description="`framework` or the folder of a layer, and its version: >=1.2,<2"
+    )
+    platform_tests: str | None = Field(
+        None, description="Version of the platform tests, such as 1.0.0 or >=1.0,<2"
+    )
     components: list[str] | None = Field(None, description="Only these. Empty: all")
     build: dict[str, Any] = Field({}, description="Data of the build, such as sw_version and elf")
     buses: dict[str, ProjectBus] = {}
@@ -252,13 +347,36 @@ class Project(Model):
     writable: Writable = Field(default_factory=lambda: Writable.model_validate({}))
     commands: dict[str, CommandConfig] = {}
     flash: dict[str, FlashProfile] = {}
-    skip: dict[str, Annotated[str, Field(min_length=5)]] = Field(
-        {}, description="ID of a test and why it is switched off"
+    skip: dict[Choice, Reason] = Field({}, description="Test and why it is switched off")
+    adjust: dict[Choice, Adjustment] = Field({}, description="Test and what is different here")
+    references: dict[Choice, list[str]] = Field(
+        {}, description="Test of a layer, and the IDs in codebeamer, DOORS or your documents"
+    )
+    reference_links: dict[str, Url] = Field(
+        {}, description="Where a reference is: `CB-*: https://alm.example.com/cb/issue/*`"
     )
     folder: Path = Field(Path("."), exclude=True)
+    stack: list[Layer] = Field([], exclude=True, repr=False)
+    own: dict[str, Any] = Field({}, exclude=True, repr=False)  # without the layers
+    origin: dict[str, str] = Field({}, exclude=True, repr=False)
 
     def path(self, name: str) -> Path:
-        return self.folder / name
+        """A file of the project, or else of the uppermost layer that has it"""
+        folders = [self.folder, *(layer.folder for layer in reversed(self.stack))]
+        return next((f / name for f in folders if (f / name).exists()), self.folder / name)
+
+    def reviewed(self, name: str) -> Path | None:
+        """The same for a file that somebody can name on the web page. It must be in the folder of
+        the project or of one of its layers, and `..` does not lead out of there."""
+        for folder in [self.folder, *(layer.folder for layer in reversed(self.stack))]:
+            path = (folder / name).resolve()
+            if path.is_relative_to(folder.resolve()) and path.is_file():
+                return path
+        return None
+
+    def origin_of(self, place: str) -> str:
+        """The layer that has given a value, such as `values.tolerance`"""
+        return giver(self.origin, place) or "project"
 
     @model_validator(mode="after")
     def _faults(self) -> Project:
@@ -266,6 +384,8 @@ class Project(Model):
         if isinstance(rows, list):
             seen: dict[int, int] = {}
             for number, row in enumerate(rows, 1):
+                if row.get("dtc") is None:
+                    raise ValueError(f"lists.faults, {row.get('name', number)}: dtc is missing")
                 dtc = _Fault.model_validate({"dtc": row.get("dtc")}).dtc
                 if dtc in seen:
                     raise ValueError(f"faults: rows {seen[dtc]} and {number} have DTC 0x{dtc:06X}")

@@ -31,6 +31,16 @@ Waits for a message of the ECU, or for a value of its signal
 | `holds` | such as `500ms` |  |  |
 | `since` | `now`, `power_on` |  |  |
 
+## `can.load`
+
+Measures how busy the bus is: with every stuff bit, and with the messages of this PC
+
+| Field | Value | Needed | Notes |
+|---|---|---|---|
+| `bus` | string |  | Name of the bus. Empty: the first one |
+| `max` | number | yes | % |
+| `time` | such as `500ms` |  |  |
+
 ## `can.message`
 
 Stops a message that the ECU receives, or sends it with an error
@@ -106,6 +116,16 @@ Checks that the ECU sends nothing
 | `within` | such as `500ms` |  | Until it has stopped |
 | `holds` | such as `500ms` | yes | How long it must stay silent |
 
+## `can.unknown`
+
+Checks that the ECU sends only messages that the database gives it. Answers of the diagnosis are allowed.
+
+| Field | Value | Needed | Notes |
+|---|---|---|---|
+| `bus` | string |  | Name of the bus. Empty: the first one |
+| `time` | such as `500ms` |  |  |
+| `allowed` | list |  | More IDs, such as those of XCP |
+
 ## `cmd.run`
 
 Runs a named command of the project on the bench PC. Tests cannot run any other command.
@@ -117,6 +137,16 @@ Short form: `cmd.run: <command>`
 | `command` | string | yes |  |
 | `inputs` | object |  | For $name in the command |
 | `contains` | string |  | Text that the output must have |
+
+## `each`
+
+Steps that run once for each entry of a list, such as several values of one signal. They use its fields as `${item.value}`
+
+| Field | Value | Needed | Notes |
+|---|---|---|---|
+| `of` | list | yes | The entries, or a list of the project such as `${row.values}` |
+| `title` | string |  | Of each time, such as `${item.value} km/h` |
+| `steps` | list | yes |  |
 
 ## `flash.run`
 
@@ -201,6 +231,16 @@ Switches rails on with the voltage and the limits of the bench file
 |---|---|---|---|
 | `rails` | list |  |  |
 
+## `power.ramp`
+
+Changes the voltage of a rail slowly, as a battery that gets weak or a start of the engine. The end of the test sets it back.
+
+| Field | Value | Needed | Notes |
+|---|---|---|---|
+| `rail` | string | yes |  |
+| `to` | number |  | V, within the limits of the bench file. Empty: its normal voltage |
+| `time` | such as `500ms` | yes | For the whole way |
+
 ## `power.set`
 
 Changes the voltage of a rail, within its limits in the bench file. The end of the test sets it back.
@@ -209,6 +249,18 @@ Changes the voltage of a rail, within its limits in the bench file. The end of t
 |---|---|---|---|
 | `rail` | string | yes |  |
 | `voltage` | number | yes |  |
+
+## `python.run`
+
+Calls a Python function of the project or of a layer, for what no other step can do. Write a block around it, so that tests use a name and not a file.
+
+Short form: `python.run: <function>`
+
+| Field | Value | Needed | Notes |
+|---|---|---|---|
+| `function` | such as `python/lin.py:wake` | yes |  |
+| `arguments` | object |  |  |
+| `title` | string |  | What it does, for the report |
 
 ## `remote.run`
 
@@ -297,7 +349,7 @@ Ends the recording and checks every value of a variable in it
 
 ## `t32.script`
 
-Runs a PRACTICE script of the project
+Runs a PRACTICE script of the project or of one of its layers
 
 | Field | Value | Needed | Notes |
 |---|---|---|---|

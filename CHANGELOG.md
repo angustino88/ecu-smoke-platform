@@ -2,8 +2,28 @@
 
 ## Not released
 
+**Base team, customer teams and project teams**, see `docs/layers.md`
+
+- Layers: a project stands on the platform tests and on any number of folders above them, such as `customers/oem-a`. Each
+  layer has its own version, team, tests, blocks, CAN database and defaults. A project gives only what is special for it
+- Tests declare the values and lists that they need, with type, unit, limits, choices and default. A wrong value is found
+  before the run
+- `adjust` changes a shared test for one customer or project without a copy: values, level, time, owner, more steps.
+  `replaces` puts another test or block in its place. Every report shows what is different and why
+- `needs` says which versions of the layers and of the framework fit together
+- `ecu-smoke explain` shows where each value comes from, and a test with all its steps as it really runs
+- `ecu-smoke new project` and `new layer` write files with everything that the tests ask for
+- `reference_links`: the IDs of requirements lead to codebeamer, DOORS or your documents
+- A failure shows the team that keeps the test
+
 **Test framework**
 
+- `each` runs steps once for each entry of a list, with `${item.value}`. The platform tests use it to check a signal with
+  several values. They also follow a fault from its cause to the internal state and then to the DTC
+- `python.run` calls a Python function of a project or a layer. Its arguments are checked before the run
+- `power.ramp` for slow drops and returns of the supply, `can.load` for the load of a bus, `can.unknown` for messages that
+  are not in the database
+- The test specification also for one project, with all changes, and as HTML
 - `t32.record` and `t32.recorded`: the debugger records variables while other steps run, so a short peak is found
 - TRACE32 also with `RCL=NETASSIST`: `protocol: UDP` in the bench file
 - Power supply Toellner TOE 8952, and supplies behind Telnet. Profiles can choose a channel and read `*ESR?`
@@ -13,6 +33,10 @@
 
 **Web page**
 
+- **Project data** is new: the layers of the project, where each value comes from, the right field for each type with its
+  limits, and one table for the rows of all layers. **Missing** shows what is still open
+- A shared test can be changed for the project or switched off on its own page, always with a reason
+- **Overview → Who has to look**: failures and open reviews of each team. Runs and tests have filters for owner and layer
 - Overview: newest result first, small curves in the tiles, failures by component and run, slowest tests, and what the
   benches have done. Each run also as share that passes or as time
 - Benches: how many are free, a time line of all benches, runs that wait and why, and a picture of the connections
@@ -23,6 +47,8 @@
 
 **Server**
 
+- The answers for project data and tests have the layers, the origin of each value and the changes to shared tests. Each
+  result keeps the version of its layer and its owner
 - `/api/v1/benches/activity`, and `usual`, `recent` and `components` in the answers for runs, benches, pipelines and the overview
 
 ## 0.2.0

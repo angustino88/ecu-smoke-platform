@@ -5,9 +5,9 @@
 | **Overview** | See the newest result, and if the software gets better or worse: pass rate, each run, which component fails in which run, tests that fail most, unstable and slow tests, causes of failures, and what the benches have done |
 | **Runs** | Find a run, start one, watch it step by step, cancel it, answer its questions |
 | **History** | Results of each test over the last runs, as a table of tests and runs |
-| **Requirements** | Which test checks which requirement, and its newest result |
-| **Tests** | Look at all tests in words. Write own tests, check them, try them on a bench. See the history and the measured values of a test |
-| **Project data** | Fill in what the tests need: variables, limits, DTCs. Switch a test off with a reason |
+| **Requirements** | Which test checks which requirement, and its newest result. The ID leads to codebeamer, DOORS or your document |
+| **Tests** | Look at all tests in words. Write own tests, check them, try them on a bench. Change a shared test for this project. See the history and the measured values of a test |
+| **Project data** | See the layers of the project, and fill in what the tests need: variables, limits, DTCs. Change a shared test or switch it off, with a reason |
 | **Pipelines** | Say what happens in which order, and when it starts by itself |
 | **Builds** | Upload the ELF, HEX, BIN or IMG files of a software version |
 | **Benches** | See who is free, what each bench has done in the last hours or days, what waits and why, and how a bench is connected. Check devices, book or block a bench, set up an agent |
@@ -48,7 +48,7 @@ The time that is left of a run is a guess from the last five runs of its pipelin
 ## First run
 
 1. **Builds → Upload a build.** Type the version as the ECU reports it, and choose the files.
-2. **Project data.** Fill in the yellow fields. A test without its data is *Not set up* and is not run.
+2. **Project data.** **Missing** shows what the tests still need. A test without its data is *Not set up* and is not run.
 3. **Pipelines → New pipeline.** It already has a stage with the smoke tests and one with all tests. Add a stage
    before them with the step `flash.run`. **Check** finds mistakes, **Save** keeps it.
 4. **Run.** Choose the build and the bench.
@@ -101,6 +101,30 @@ ELF file. Move steps with the mouse or the arrows. The tab **YAML** shows the sa
 
 **Try on a bench** runs the test as it is on the page, before you save it. This does not count for the history.
 **Versions** shows who has changed what, line by line, and loads an old version.
+
+## Project data
+
+The top of the page shows the layers of the project: the platform tests, often those of a customer, and this project. The
+layer at the right counts. [layers.md](layers.md) has the rules.
+
+- **Gray text in a field** is the value of the layer below. Leave it if it is right, or type your own. The arrow beside the
+  field goes back to the value below.
+- **From** says who has given a value. Below your own one stands what it is in place of.
+- A wrong value is marked at once, with its limits. A value that you have to choose yourself has no default on purpose.
+- **Lists** has the rows of all layers in one table. Your own cells are blue. The sign at the end of a row takes a row of
+  another layer out, with a reason, or deletes your own row.
+
+### A shared test does not fit
+
+**Tests → the test → Change for this project**, or **Project data → Changes to shared tests**. Give another limit for only
+this test, another level or time, more steps before or after it, or switch it off. Say why: the report shows it. The test
+stays shared, so you still get each improvement.
+
+## Who has to look
+
+Each test has an owner: a person, or else the team of its layer. **Overview → Who has to look** counts the
+failures of each team in the chosen time, and how many nobody has reviewed. Its link opens the newest run with such a
+failure. In a run, **Owner** shows only the tests of one team.
 
 ## Fault codes from Excel
 

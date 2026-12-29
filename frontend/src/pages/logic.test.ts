@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Bench, Past, Verdict } from '../api'
-import { benchLine, changes, compare, csv, failedInARow, kinds, mostActive, passedShare, perDay, progress, runQuery, wires } from './logic'
+import { benchLine, changes, compare, csv, failedInARow, kinds, mostActive, passedShare, perDay, progress, runQuery, wires, words } from './logic'
 
 test('names of build files', () => {
   expect(kinds(['app.ELF', 'boot.hex', 'app.hex', 'cal.s19', 'README', 'x.7z'])).toEqual(['elf', 'hex', 'hex2', 'srec', 'file', 'file2'])
@@ -81,4 +81,8 @@ test('failures in a row', () => {
   expect(row('failed', 'passed')).toBe(0)
   expect(row('failed', 'passed', 'failed', 'error', null)).toBe(2)
   expect(row('failed', 'canceled', 'failed')).toBe(2)
+})
+
+test('times in words', () => {
+  expect([words('0 22 * * 1-5'), words('5 6 * * 0'), words('0 */4 * * *')]).toEqual(['22:00, Monday to Friday', '06:05, Sunday', '0 */4 * * *'])
 })

@@ -1,26 +1,26 @@
-import { FlaskConical, Plus } from 'lucide-react'
-import type { TestRow } from '../api'
+import { FileText, FlaskConical, Plus } from 'lucide-react'
+import { e, type TestRow } from '../api'
 import { PartsBar } from '../charts/figures'
-import { useApp, useCanEdit, useTests } from '../data'
+import { useCanEdit, useApp, useLayers, useTests } from '../data'
 import { testPath, useQueryState } from '../router'
 import { Badge, Choice, Empty, Failure, Loading, Page, Panel, SearchBox, Table, Tag } from '../ui'
-
-export const ORIGIN = { platform: 'Platform', file: 'Project file', web: 'Web page' }
+import { adjustedBy } from './layers'
 
 export function TestsPage() {
-  const { project, projects } = useApp()
+  const { project } = useApp()
+  const { layers, components: names, nameOf } = useLayers()
   const canEdit = useCanEdit()
   const { data, error } = useTests(project)
   const [query, setQuery] = useQueryState()
-  const [search, component, level, status, origin] = ['q', 'component', 'level', 'state', 'from'].map((key) => query.get(key) ?? '') as [string, string, string, string, string]
-  const names = projects.platform.components ?? {}
+  const [search, component, level, status, layer, team] = ['q', 'component', 'level', 'state', 'from', 'team'].map((key) => query.get(key) ?? '') as [string, string, string, string, string, string]
+  const adjusted = query.get('only') === 'adjusted'
   const words = search.toLowerCase().split(/\s+/)
-  const fits = (t: TestRow) => words.every((w) => `${t.key} ${t.title}`.toLowerCase().includes(w)) && (!component || t.component === component) && (!level || t.level === level) && (!origin || t.origin === origin)
+  const fits = (t: TestRow) => words.every((w) => `${t.key} ${t.title}`.toLowerCase().includes(w)) && (!component || t.component === component) && (!level || t.level === level) && (!layer || t.layer === layer) && (!team || t.owner === team) && (!adjusted || t.adjusted.length > 0)
   const possible = data?.filter(fits)
   const shown = possible?.filter((t) => !status || t.status === status)
   const count = (value: string) => possible?.filter((t) => t.status === value).length ?? 0
-  return <Page title="Tests" about="The tests of the platform and of this project. A test without its project data is not run"
-    actions={canEdit && <a className="button main" href={testPath(project, 'new')}><Plus />New test</a>}>
+  return <Page title="Tests" about="The shared tests of all layers, and those of this project. A test without its project data is not run"
+    actions={<><a className="button" href={`/api/v1/projects/${e(project)}/specification`} target="_blank" rel="noreferrer"><FileText />Specification</a>{canEdit && <a className="button main" href={testPath(project, 'new')}><Plus />New test</a>}</>}>
     <Failure error={error} />
     {data && data.length > 0 && <div className="components" role="group" aria-label="Components">{[...new Set(data.map((t) => t.component))].map((c) => {
       const all = data.filter((t) => t.component === c)
@@ -41,17 +41,19 @@ export function TestsPage() {
         {[...new Set(data?.map((t) => t.component))].map((c) => <option key={c} value={c}>{names[c] ? `${c}, ${names[c]}` : c}</option>)}
       </select>
       <select aria-label="Level" value={level} onChange={(event) => setQuery({ level: event.target.value })}><option value="">Smoke and full</option><option value="smoke">Only smoke</option><option value="full">Only full</option></select>
-      <select aria-label="From" value={origin} onChange={(event) => setQuery({ from: event.target.value })}><option value="">From everywhere</option>{Object.entries(ORIGIN).map(([key, title]) => <option key={key} value={key}>{title}</option>)}</select>
+      <select aria-label="From" value={layer} onChange={(event) => setQuery({ from: event.target.value })}><option value="">From all layers</option>{[...layers.map((l) => [l.key, l.name]), ['project', 'This project'], ['web', 'This web page']].filter(([key]) => key === layer || data?.some((t) => t.layer === key)).map(([key, title]) => <option key={key} value={key}>{title}</option>)}</select>
+      <select aria-label="Owner" value={team} onChange={(event) => setQuery({ team: event.target.value })}><option value="">All owners</option>{[...new Set(data?.map((t) => t.owner).filter(Boolean))].toSorted().map((name) => <option key={name}>{name}</option>)}</select>
+      {(adjusted || data?.some((t) => t.adjusted.length > 0)) && <label className="check"><input type="checkbox" checked={adjusted} onChange={(event) => setQuery({ only: event.target.checked ? 'adjusted' : null })} />Adjusted</label>}
       <span className="end">{shown?.length} of {data?.length}</span>
     </div>
     <Panel flush>
       {!shown ? !error && <Loading rows={12} /> : !shown.length ? <Empty icon={<FlaskConical />} title="No test fits">Take a filter away to see more.</Empty>
         : <Table label="Tests" rows={shown} rowKey={(t) => t.key} href={(t) => testPath(project, t.id)} columns={[
           { key: 'key', title: 'Test', kind: 'tight', sort: (t) => t.key, cell: (t) => <a href={testPath(project, t.id)}><code>{t.key}</code></a> },
-          { key: 'title', title: 'Title', kind: 'wide', sort: (t) => t.title, cell: (t) => <>{t.title}{t.reason && <small>{t.reason}</small>}</> },
+          { key: 'title', title: 'Title', kind: 'wide', sort: (t) => t.title, cell: (t) => <>{t.title}{t.reason && <small>{t.reason}</small>}{t.adjusted.map((text) => <small key={text}>{adjustedBy(text, nameOf).who}: {adjustedBy(text, nameOf).reason}</small>)}</> },
           { key: 'component', title: 'Component', kind: 'tight', sort: (t) => t.component, cell: (t) => names[t.component] ?? t.component },
           { key: 'level', title: 'Level', kind: 'tight', sort: (t) => t.level, cell: (t) => (t.level === 'smoke' ? <Tag tone="busy">Smoke</Tag> : <Tag>Full</Tag>) },
-          { key: 'from', title: 'From', kind: 'tight', sort: (t) => t.origin, cell: (t) => ORIGIN[t.origin!] },
+          { key: 'from', title: 'From', kind: 'tight', sort: (t) => nameOf(t.layer), cell: (t) => <>{nameOf(t.layer)}{t.owner && <small>{t.owner}</small>}</> },
           { key: 'state', title: 'State', kind: 'tight', sort: (t) => t.status, cell: (t) => <Badge state={t.status} /> },
         ]} />}
     </Panel>

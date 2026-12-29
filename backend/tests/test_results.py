@@ -122,6 +122,27 @@ def test_overview_finds_unstable_and_failing_tests(tester, do_run):
     tester.get("/projects/nothing/overview", 404)
 
 
+def test_who_has_to_look(tester, do_run):
+    run_id = do_run(
+        _test("A-1", "failed", "x") | {"layer": "platform", "owner": "Base team"},
+        _test("A-2", "failed", "x") | {"layer": "oem-a", "owner": "Team OEM A"},
+        _test("A-3", "error", "x") | {"layer": "oem-a", "owner": "Team OEM A"},
+        _test("A-4"),  # of a bench PC with an older version
+    )
+    listed = tester.get(f"/runs/{run_id}/tests")["tests"]
+    assert (listed[1]["layer"], listed[1]["owner"], listed[3]["owner"]) == (
+        "oem-a",
+        "Team OEM A",
+        "",
+    )
+    review = {"tests": [listed[1]["id"]], "cause": "bench"}
+    tester.call("POST", f"/runs/{run_id}/reviews", 204, **review)
+    assert tester.get("/projects/demo/overview")["teams"] == [
+        {"name": "Team OEM A", "failures": 2, "open": 1, "last_run": run_id},
+        {"name": "Base team", "failures": 1, "open": 1, "last_run": run_id},
+    ]
+
+
 def test_values_over_many_runs(tester, do_run):
     for value in (100, 120, 90):
         do_run(_test("A-1", row="Left", value=value), _test("A-1", row="Right", value=1))
@@ -137,9 +158,13 @@ def test_coverage_of_requirements(tester, do_run):
     tester.call("PUT", "/projects/demo/tests/X-001", content=content)
     do_run(_test("X-001", "failed", "x", row="a"), _test("X-001", row="b"))
     found = tester.get("/projects/demo/coverage")
-    assert [r["name"] for r in found["references"]] == ["REQ-1", "REQ-2"]
-    assert found["references"][0]["tests"][0]["verdict"] == "failed"  # the worst of its rows
-    assert [t["id"] for t in found["without"]] == ["BASE-001"]
+    assert [(r["name"], r["link"]) for r in found["references"]] == [
+        ("CB-1", "https://alm.example.com/1"),  # said by the customer layer
+        ("REQ-1", ""),
+        ("REQ-2", ""),
+    ]
+    assert found["references"][1]["tests"][0]["verdict"] == "failed"  # the worst of its rows
+    assert found["without"] == []
 
 
 def test_filters_and_pages(tester, do_run):

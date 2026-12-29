@@ -112,6 +112,10 @@ class Context:
 
     def power_off(self, rails: list[str] | None) -> None:
         self.bench.power_off(rails)
+        self.forget_memory()
+
+    def forget_memory(self) -> None:
+        """The ECU has lost its RAM, so there is nothing to undo in it."""
         self._undo = [entry for entry in self._undo if not entry[2]]
 
     # ---- Checks

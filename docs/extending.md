@@ -1,5 +1,12 @@
 # Add steps, drivers and libraries
 
+| You need | Use |
+|---|---|
+| Something once, for one project or customer | `python.run`, see [writing-tests.md](writing-tests.md) |
+| The same steps in several tests | A block, see [writing-tests.md](writing-tests.md) |
+| A new kind of step for many projects | A step in a package, below |
+| Another device | A profile or a driver, below |
+
 ## A step
 
 ```python

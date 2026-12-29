@@ -5,8 +5,10 @@ export interface AuthConfig { authority: string; client_id: string; dev_login: b
 export type Verdict = 'passed' | 'failed' | 'error' | 'canceled' | 'not set up' | 'skipped' | 'not run'
 export type State = Verdict | 'queued' | 'running' | 'ready' | 'invalid'
 
+/** What one team keeps for several projects. The one above counts more. */
+export interface Layer { key: string; name: string; version: string; team: string }
 export interface Projects {
-  projects: { name: string; title: string }[]
+  projects: { name: string; title: string; layers: Layer[]; components: Record<string, string> }[]
   platform: { version: string | null; components: Record<string, string> | null }
   problems: string[]
   commit: string
@@ -47,6 +49,7 @@ export interface RunTest {
   verdict: Verdict; reason: string; duration: number
   before: Verdict | null; duration_before: number | null; change: '' | 'new failure' | 'fixed' | 'still failing'
   cause: Cause | null; reviews: Review[]; known: (Review & { run: number }) | null
+  layer: string; owner: string
 }
 export interface RunTests { against: { id: number; build: string } | null; tests: RunTest[]; missing: string[] }
 export interface RunMeasurement extends Measurement { test: string; before: number | null }
@@ -57,6 +60,7 @@ export interface Overview {
   runs: { id: number; title: string; build: string; bench: string | null; verdict: Verdict; counts: Run['counts']; at: string; duration: number }[]
   pass_rate: number | null; pass_rate_before: number | null; runs_before: number; duration: number | null; open: number
   causes: Partial<Record<Cause | 'open', number>>
+  teams: { name: string; failures: number; open: number; last_run: number }[]
   failing: TestStatistics[]; unstable: TestStatistics[]; slow: TestStatistics[]
   benches: { name: string; busy: number }[]
   components: { name: string; runs: Record<string, [passed: number, bad: number]> }[]
@@ -65,7 +69,7 @@ export interface PastResult { run: number; at: string; build: string; bench: str
 export interface TrendPoint { run: number; at: string; build: string; bench: string | null; value: number; low: number | null; high: number | null; verdict: Measurement['verdict'] }
 export interface Trend { name: string; unit: string; points: TrendPoint[] }
 export interface CoveredTest { id: string; title: string; component: string; verdict: Verdict | null; run: number | null }
-export interface Coverage { references: { name: string; tests: CoveredTest[] }[]; without: CoveredTest[] }
+export interface Coverage { references: { name: string; link: string | null; tests: CoveredTest[] }[]; without: CoveredTest[] }
 
 export type Step = Record<string, unknown> // one entry: name and arguments
 export interface Stage { name: string; when?: string; retries?: number; timeout?: string; steps: Step[] }
@@ -83,7 +87,8 @@ export interface Pipeline {
 
 export interface TestRow {
   key: string; id: string; row: string; title: string; component: string; level: string
-  status: 'ready' | 'not set up' | 'skipped' | 'invalid'; reason: string; origin?: 'platform' | 'file' | 'web'
+  status: 'ready' | 'not set up' | 'skipped' | 'invalid'; reason: string
+  references: string[]; tags: string[]; owner: string; layer: string; adjusted: string[]
 }
 export interface TestContent {
   id: string; title: string; level?: string; owner?: string; tags?: string[]; objective?: string; precondition?: string; references?: string[]
@@ -91,15 +96,43 @@ export interface TestContent {
   [other: string]: unknown
 }
 export interface TestDetail {
-  content: TestContent; origin: 'platform' | 'file' | 'web'; version: number | null
+  content: TestContent; layer: string; team: string; version: number | null
   changed_by: string | null; changed_at: string | null
+  values: { name: string; type: string; unit: string; about: string; value: unknown; origin: string }[]
+  adjusted: string[]; replaced_by: string | null; own: { adjust: Adjustment | null; skip: string | null; references: string[] | null }
+  references: string[]; links: Record<string, string>
   specification: { part: string; place: string; action: string; expected: string }[]
   results: TestRow[]
 }
+
+/** What a value or a column can be, as the tests have declared it */
+export interface Parameter {
+  name: string; type: string; about: string; unit: string; default: unknown
+  min: number | null; max: number | null; choices: unknown[]; fields: Column[]
+}
+export type Column = Parameter & { needed: boolean }
+export type Row = Record<string, unknown>
+/** The rows come from the database of a bus */
+export interface BusRows { from_bus: string; direction: 'sent' | 'received'; protected?: boolean; leave_out?: string[] }
+/** Changes a test of a layer below without a copy of it */
+export interface Adjustment { reason: string; level?: string; timeout?: string | number; owner?: string; values?: Row; setup?: Step[]; teardown?: Step[] }
+/** Only what the project says itself. The layers below give the rest. */
+export interface Own {
+  values: Row; lists: Record<string, Row[] | BusRows | null>
+  skip: Record<string, string>; adjust: Record<string, Adjustment>; references: Record<string, string[]>
+}
+export type ProjectValue = Parameter & {
+  value: unknown; origin: string; said: { from: string; value: unknown }[]; tests: string[]; only: { test: string; value: unknown; from: string }[]
+}
+export interface ProjectList {
+  name: string; about: string; fields: Column[]; rows: Row[] | BusRows | null; below: Row[] | BusRows | null
+  origin: string; origins: Record<string, string[]>; tests: string[]
+}
+export interface Change { kind: 'skip' | 'adjust' | 'replace' | 'references'; what: string; reason: string; by: string }
 export interface ProjectData {
-  content: { values: Record<string, unknown>; lists: Record<string, unknown>; skip: Record<string, string> }
-  version: number | null; changed_by: string | null; changed_at: string | null
-  needed: { name: string; about: string; tests: string[] }[]
+  content: Own; version: number | null; changed_by: string | null; changed_at: string | null
+  layers: (Layer & { needs: Record<string, string>; tests: number })[]
+  values: ProjectValue[]; lists: ProjectList[]; changes: Change[]; hints: string[]
   writable: { variables: string[]; identifiers: number[]; routines: number[] }
 }
 export interface StepInfo { name: string; about: string; short: string | null; schema: Schema }

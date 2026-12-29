@@ -1,4 +1,5 @@
 from fnmatch import fnmatchcase
+from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
@@ -203,7 +204,7 @@ class T32Cpu(_Debugger):
 
 @step("t32.script")
 class T32Script(_Debugger):
-    """Runs a PRACTICE script of the project"""
+    """Runs a PRACTICE script of the project or of one of its layers"""
 
     script: str
     arguments: list[str] = []
@@ -211,12 +212,15 @@ class T32Script(_Debugger):
     slow = True
 
     def check(self, project, databases):
-        path = project.path(self.script).resolve()
-        if not (path.is_relative_to(project.folder.resolve()) and path.is_file()):
+        self._file(project)
+
+    def _file(self, project) -> Path:
+        if not (found := project.reviewed(self.script)):
             raise SpecError(f"there is no script {self.script} in the folder of the project")
+        return found
 
     def run(self, ctx: Context):
-        script = ctx.project.path(self.script)
+        script = self._file(ctx.project)
         ctx.bench.debugger.run_script(script, self.arguments, self.timeout)
 
     @classmethod

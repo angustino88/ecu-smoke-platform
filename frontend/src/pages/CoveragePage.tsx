@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Download, FileCheck2 } from 'lucide-react'
+import { Download, ExternalLink, FileCheck2 } from 'lucide-react'
 import { e, get, type Coverage, type CoveredTest } from '../api'
 import { PartsBar } from '../charts/figures'
 import { useApp } from '../data'
@@ -27,8 +27,8 @@ export function CoveragePage() {
   const shown = found.filter((r) => !show || stateOfReference(r) === show)
   const count = (state: string) => found.filter((r) => stateOfReference(r) === state).length
   const every = (state: string) => data?.references.filter((r) => stateOfReference(r) === state).length ?? 0
-  return <Page title="Requirements" about="Which test checks which requirement, with the newest result. The names come from the field References of the tests" actions={data && <button className="button" onClick={() => download(`${project}-requirements.csv`, csv([
-    ['requirement', 'test', 'title', 'last result', 'run'], ...data.references.flatMap((r) => r.tests.map((t) => [r.name, t.id, t.title, t.verdict ? LABEL[t.verdict] : 'No result', t.run])), ...data.without.map((t) => ['', t.id, t.title, t.verdict ? LABEL[t.verdict] : 'No result', t.run]),
+  return <Page title="Requirements" about="Which test checks which requirement, with the newest result. The requirements stay in their own tool, and the tests name them" actions={data && <button className="button" onClick={() => download(`${project}-requirements.csv`, csv([
+    ['requirement', 'link', 'test', 'title', 'last result', 'run'], ...data.references.flatMap((r) => r.tests.map((t) => [r.name, r.link, t.id, t.title, t.verdict ? LABEL[t.verdict] : 'No result', t.run])), ...data.without.map((t) => ['', '', t.id, t.title, t.verdict ? LABEL[t.verdict] : 'No result', t.run]),
   ]))}><Download />CSV</button>}>
     <Failure error={error} />
     {!data ? !error && <Loading /> : <>
@@ -41,7 +41,7 @@ export function CoveragePage() {
       </div>
       <Panel flush>{!shown.length ? <Empty icon={<FileCheck2 />} title="No requirement fits">{data.references.length ? 'Take a filter away to see more.' : 'Write the names of requirements into the field References of a test.'}</Empty>
         : <Table label="Requirements" rows={shown} rowKey={(r) => r.name} columns={[
-          { key: 'name', title: 'Requirement', sort: (r) => r.name, cell: (r) => <span className="name">{r.name}</span> },
+          { key: 'name', title: 'Requirement', sort: (r) => r.name, cell: (r) => (r.link ? <a className="name" href={r.link} target="_blank" rel="noreferrer">{r.name}<ExternalLink className="outside" aria-label="in a new tab" /></a> : <span className="name">{r.name}</span>) },
           { key: 'tests', title: 'Tests and newest result', kind: 'wide', cell: (r) => <Results project={project} tests={r.tests} /> },
         ]} />}</Panel>
       {data.without.length > 0 && !show && <Panel title={`${data.without.length} tests without a requirement`} about="They are run, but nobody can say what they prove" flush><Table label="Tests without a requirement" rows={data.without} rowKey={(t) => t.id} href={(t) => testPath(project, t.id)} page={10} columns={[

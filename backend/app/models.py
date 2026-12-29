@@ -246,6 +246,8 @@ class RunTest(Base):
     signature: Mapped[str] = mapped_column(default="", server_default="")  # reason without numbers
     duration: Mapped[float]
     cause: Mapped[str | None] = mapped_column(String(10))  # of the newest review
+    layer: Mapped[str] = mapped_column(default="", server_default="")  # that has the test
+    owner: Mapped[str] = mapped_column(default="", server_default="")  # who looks first
     measurements: Mapped[list[Measurement]] = relationship(
         cascade="all, delete-orphan", passive_deletes=True
     )

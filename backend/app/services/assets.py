@@ -14,8 +14,8 @@ from typing import Any
 from ecu_smoke.can.database import Database, load_databases
 from ecu_smoke.engine.plan import Planner, capabilities
 from ecu_smoke.errors import SmokeError
-from ecu_smoke.spec.files import load_bench, load_project, load_tests, read_yaml
-from ecu_smoke.spec.models import BenchConfig, Project, TestFile
+from ecu_smoke.spec.files import load_bench, load_layer, load_project, load_tests
+from ecu_smoke.spec.models import BenchConfig, Project, SetInfo, TestFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -24,6 +24,7 @@ from app.models import Bench, Snapshot, utcnow
 from app.services.errors import NotFound, ServiceError
 
 log = logging.getLogger(__name__)
+PLATFORM = "platform"  # folder of the lowest layer, which every project has
 
 
 def folder() -> Path:
@@ -80,8 +81,9 @@ def sync(s: Session) -> Snapshot:
             new.rename(archive)
         if snapshot is None:
             message = _git("log", "-1", "--format=%s", cwd=clone)
-            snapshot = Snapshot(id=commit, message=message, content=_content(target))
+            snapshot = Snapshot(id=commit, message=message, content={})
             s.add(snapshot)
+        snapshot.content = _content(target)  # a newer server can read more from the same commit
         snapshot.synced_at = utcnow()
         for bench in snapshot.content["benches"]:
             if not s.get(Bench, bench):
@@ -95,8 +97,11 @@ def _content(root: Path) -> dict[str, Any]:
     problems, projects, benches = [], {}, {}
     for path in sorted((root / "projects").glob("*/project.yaml")):
         try:
-            project = load_project(path)
-            projects[path.parent.name] = {"title": project.title or project.project}
+            project = load_project(path, folders=[root / PLATFORM])
+            layers = [_layer(layer.key, layer.info) for layer in project.stack]
+            names = {k: v for layer in project.stack for k, v in layer.info.components.items()}
+            title = project.title or project.project
+            projects[path.parent.name] = {"title": title, "layers": layers, "components": names}
         except SmokeError as error:
             problems.append(str(error).replace(f"{root}/", ""))
     for path in sorted((root / "benches").glob("*.yaml")):
@@ -110,14 +115,22 @@ def _content(root: Path) -> dict[str, Any]:
             }
         except SmokeError as error:
             problems.append(str(error).replace(f"{root}/", ""))
-    info = root / "platform" / "set.yaml"
-    platform = read_yaml(info) if info.exists() else {}
+    platform = {"version": None, "components": None}
+    try:
+        info = load_layer(root / PLATFORM).info
+        platform = {"version": info.version, "components": info.components}
+    except SmokeError as error:
+        problems.append(str(error).replace(f"{root}/", ""))
     return {
         "projects": projects,
         "benches": benches,
-        "platform": {"version": platform.get("version"), "components": platform.get("components")},
-        "problems": problems,
+        "platform": platform,
+        "problems": list(dict.fromkeys(problems)),
     }
+
+
+def _layer(key: str, info: SetInfo) -> dict[str, str]:
+    return {"key": key, "name": info.name, "version": info.version, "team": info.team}
 
 
 def current(s: Session) -> Snapshot:
@@ -136,7 +149,7 @@ def project_file(snapshot: Snapshot, project: str) -> Path:
 @lru_cache(maxsize=16)
 def _databases(path: Path) -> dict[str, Database]:
     """Large files take seconds. The data of the web page never changes them."""
-    return load_databases(load_project(path))
+    return load_databases(load_project(path, folders=[path.parents[2] / PLATFORM]))
 
 
 def planner(
@@ -147,9 +160,9 @@ def planner(
     build: dict[str, Any] | None = None,
 ) -> Planner:
     path = project_file(snapshot, project)
-    loaded: Project = load_project(path, data)
+    loaded: Project = load_project(path, data, [folder() / snapshot.id / PLATFORM])
     more = TestFile.model_validate(tests) if tests else None
-    found = load_tests([folder() / snapshot.id / "platform"], loaded, more)
+    found = load_tests(loaded, more)
     return Planner(found, loaded, build, _databases(path))
 
 

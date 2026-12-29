@@ -1,4 +1,5 @@
 from string import Template
+from typing import Any
 
 from pydantic import Field
 
@@ -6,6 +7,7 @@ from ecu_smoke.drivers.command import run_command
 from ecu_smoke.engine.context import Context
 from ecu_smoke.engine.flash import flash
 from ecu_smoke.errors import BenchError, SpecError
+from ecu_smoke.spec.functions import check_arguments, load_function
 from ecu_smoke.spec.types import Duration
 from ecu_smoke.steps.base import Step, step
 
@@ -46,6 +48,29 @@ class CmdRun(Step):
     @classmethod
     def text(cls, a):
         return f"Run the command `{a['command']}`", "It ends without an error"
+
+
+@step("python.run")
+class PythonRun(Step):
+    """Calls a Python function of the project or of a layer, for what no other step can do. Write a
+    block around it, so that tests use a name and not a file."""
+
+    function: str = Field(examples=["python/lin.py:wake"])
+    arguments: dict[str, Any] = {}
+    title: str = Field("", description="What it does, for the report")
+    short = "function"
+    slow = True
+
+    def check(self, project, databases):
+        check_arguments(self.function, project.reviewed, set(self.arguments))
+
+    def run(self, ctx: Context):
+        found = load_function(self.function, ctx.project.reviewed)(ctx, **self.arguments)
+        return None if found is None else str(found)
+
+    @classmethod
+    def text(cls, a):
+        return a.get("title") or f"Call `{a['function']}`", "It ends without an error"
 
 
 @step("remote.run")

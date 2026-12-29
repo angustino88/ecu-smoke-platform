@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Test specification{% if project %}: {{ project.title or project.project }}{% endif %}{% endblock %}
+{% macro words(text) %}{% for part in text.split('`') %}{% if loop.index is even %}<code>{{ part }}</code>{% else %}{{ part }}{% endif %}{% endfor %}{% endmacro %}
+{% block body %}
+<main>
+<header><h1>Test specification{% if project %}: {{ project.title or project.project }}{% endif %}</h1></header>
+<div class="card scroll"><table>
+<tr><th>Layer</th><th>Version</th><th>Team</th></tr>
+{% for x in layers %}<tr><td>{{ x.info.name }}</td><td class="num">{{ x.info.version }}</td><td>{{ x.info.team }}</td></tr>{% endfor %}
+</table></div>
+<p class="soft">Generated from the test files by ecu-smoke {{ version }}. <code>row.</code> means the current row of the list that a test runs for.</p>
+<div class="card scroll"><table>
+<tr><th>Component</th><th class="r">Tests</th><th class="r">In the smoke test</th><th class="r">Switched off</th></tr>
+{% for short, name, entries in groups %}<tr><td><a href="#c-{{ short }}">{{ name }}</a></td><td class="r num">{{ entries|length }}</td>
+<td class="r num">{{ entries|selectattr('test.level', 'equalto', 'smoke')|list|length }}</td><td class="r num">{{ entries|selectattr('skip')|list|length }}</td></tr>{% endfor %}
+</table></div>
+{% for short, name, entries in groups %}
+<h2 id="c-{{ short }}">{{ name }}</h2>
+{% for e in entries %}
+<section class="card test" id="{{ e.test.id }}">
+<h3><code>{{ e.test.id }}</code> {{ e.test.title }}</h3>
+{% if e.test.objective %}<p>{{ e.test.objective }}</p>{% endif %}
+{% if e.skip %}<p class="reason error">Does not run: {{ e.skip }}</p>{% endif %}
+<dl class="facts">
+<div><dt>Run</dt><dd>{{ words(e.run) }}</dd></div>
+<div><dt>Precondition</dt><dd>{{ e.test.precondition }}</dd></div>
+<div><dt>From</dt><dd>{{ e.layer }}</dd></div>
+{% if e.test.owner %}<div><dt>Owner</dt><dd>{{ e.test.owner }}</dd></div>{% endif %}
+{% if e.test.references %}<div><dt>References</dt><dd>{% for r in e.test.references %}{% set place = r|link(links) %}{% if place %}<a href="{{ place }}">{{ r }}</a>{% else %}{{ r }}{% endif %}{% if not loop.last %}<br>{% endif %}{% endfor %}</dd></div>{% endif %}
+{% if e.adjusted %}<div><dt>Adjusted by</dt><dd>{{ e.adjusted|join(', ') }}</dd></div>{% endif %}
+</dl>
+{% if e.data %}<div class="scroll"><table>
+<tr><th style="width:220px">Project data</th><th>What to fill in</th><th>Value</th><th>From</th></tr>
+{% for d in e.data %}<tr><td><code>{{ d.name }}</code></td><td>{{ d.about }}</td><td>{{ d.value }}</td><td class="soft">{{ d.origin }}</td></tr>{% endfor %}
+</table></div>{% endif %}
+<div class="scroll"><table>
+<tr><th style="width:90px">Step</th><th>Action</th><th style="width:38%">Expected result</th></tr>
+{% for title, steps in e.parts %}{% for place, action, expected in steps %}
+<tr><td class="num soft">{{ place }}</td><td>{{ words(action) }}</td><td>{{ words(expected) }}</td></tr>
+{% endfor %}{% endfor %}
+</table></div>
+</section>
+{% endfor %}{% endfor %}
+</main>
+{% endblock %}
