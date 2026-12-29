@@ -11,7 +11,7 @@ from ecu_smoke.spec.files import TestSet
 from ecu_smoke.spec.models import Project, TestCase
 from ecu_smoke.spec.variables import references
 
-OTHERS = ("saved", "input", "var")  # known without the project
+OTHERS = ("saved", "input", "var", "item")  # known without the project
 
 
 @dataclass

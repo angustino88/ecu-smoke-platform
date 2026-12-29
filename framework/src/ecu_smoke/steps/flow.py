@@ -1,4 +1,4 @@
-"""`group` and `repeat` hold other steps. The planner opens them, see engine/plan.py."""
+"""`group`, `repeat` and `each` hold other steps. The planner opens them, see engine/plan.py."""
 
 from typing import Any, Literal
 
@@ -83,3 +83,22 @@ class Repeat(Step):
     @classmethod
     def text(cls, a):
         return f"Repeat {a['times']} times", ""
+
+
+@step("each")
+class Each(Step):
+    """Steps that run once for each entry of a list, such as several values of one signal. They use
+    its fields as `${item.value}`"""
+
+    of: list[dict[str, Any]] = Field(
+        min_length=1, description="The entries, or a list of the project such as `${row.values}`"
+    )
+    title: str = Field("", description="Of each time, such as `${item.value} km/h`")
+    steps: list[dict[str, Any]] = Field(min_length=1)
+
+    @classmethod
+    def text(cls, a):
+        of = a["of"]
+        if isinstance(of, str):
+            return f"For each entry of {of}", ""
+        return f"For each of {len(of)} {'entry' if len(of) == 1 else 'entries'}", ""

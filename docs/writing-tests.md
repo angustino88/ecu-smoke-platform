@@ -38,6 +38,7 @@ tests:
 | `${row.dtc}` | From the current row of `for_each` |
 | `${build.sw_version}` | From the build |
 | `${input.level}` | Input of a block |
+| `${item.value}` | From the current entry of `each` |
 | `${saved.before}` | Kept by a step before, with `save: before` |
 | `22 ${row.did:04X}` | A number as four hex digits |
 | `${row.debounce} + 200ms`, `* 0.5` | Works for times |
@@ -90,6 +91,23 @@ ecu-smoke run -t tests -p project.yaml -b bench.yaml BCM-LOCK-001 --repeat 20
 ```
 
 The end of the output names each test that did not have the same result every time.
+
+## Several values in one test
+
+`for_each` makes a test of its own for each row. `each` runs steps for each entry inside one test, such as several values of
+one signal:
+
+```yaml
+- each:
+    of: "${row.values}"              # a list of the project, or written here: [{value: 1}, {value: 300}]
+    title: "Speed = ${item.value}"   # for the report
+    steps:
+      - can.signal: {message: VehicleSpeed, signal: Speed, value: "${item.value}"}
+      - t32.expect: {variable: Vehicle_Speed, equals: "${item.expected}", tolerance: 0.01, within: 200ms}
+```
+
+Each value must differ from the one before by more than the tolerance, and the first one from the start value. Else the check
+is right although nothing has arrived.
 
 ## Blocks
 

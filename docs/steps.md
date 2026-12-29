@@ -138,6 +138,16 @@ Short form: `cmd.run: <command>`
 | `inputs` | object |  | For $name in the command |
 | `contains` | string |  | Text that the output must have |
 
+## `each`
+
+Steps that run once for each entry of a list, such as several values of one signal. They use its fields as `${item.value}`
+
+| Field | Value | Needed | Notes |
+|---|---|---|---|
+| `of` | list | yes | The entries, or a list of the project such as `${row.values}` |
+| `title` | string |  | Of each time, such as `${item.value} km/h` |
+| `steps` | list | yes |  |
+
 ## `flash.run`
 
 Flashes the build with a profile of the project

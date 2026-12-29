@@ -62,6 +62,7 @@ class Monitor(Model):
     priority: int = Field(10, description="1 is the most important")
     freeze_frame: list[Did] = []
     reaction: str | None = Field(None, description="Variable that is 1 while the fault is there")
+    state: str | None = Field(None, description="Variable that is 1 while it finds the fault")
     needs_voltage: float = Field(0.0, description="Below it the monitor does not run")
 
 
@@ -110,6 +111,7 @@ type Defect = Literal[
     "write-without-security", "keeps-security", "answers-functional", "high-current",
     "resets", "stuck-output", "wrong-identifier-length", "no-lock-time", "ignores-invalid",
     "weak-at-low-voltage", "hangs-after-slow-drop", "floods-bus", "sends-unknown", "high-load",
+    "clips-signals", "mixes-up-states", "no-fault-state",
 ]  # fmt: skip
 """What can be broken on purpose, to see whether the tests find it"""
 

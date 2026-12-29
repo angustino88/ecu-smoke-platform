@@ -313,6 +313,8 @@ class Planner:
         name, args = split_step(raw)
         if name == "use":
             return self._block(args, scope, needs, here, depth)
+        if name == "each":
+            return self._each(args, scope, needs, here, depth)
         if name in ("group", "repeat"):
             outer = resolve({k: v for k, v in args.items() if k != "steps"}, scope)
             inner = args.get("steps")
@@ -340,6 +342,19 @@ class Planner:
         needs |= model.needs(self.project)
         model.check(self.project, self.databases)
         return PlannedStep(name, args, model)
+
+    def _each(self, args, scope, needs, here: str, depth: int) -> PlannedStep:
+        """Every entry is planned now, so a wrong one is found before the run."""
+        inner = args.get("steps")
+        given = {"of": resolve(args.get("of"), scope), "steps": inner}
+        validate("each", args | given)
+        parts = []
+        for number, item in enumerate(given["of"], 1):
+            mine = scope | {"item": item}
+            title = resolve(args.get("title") or str(item.get("name", number)), mine)
+            children = self._steps(inner, mine, needs, f"{here}.each[{number}]", depth + 1)
+            parts.append(PlannedStep("group", {"title": title}, None, children))
+        return PlannedStep("group", {"title": steps()["each"].text(given)[0]}, None, parts)
 
     def _block(self, args, scope, needs, here: str, depth: int) -> PlannedStep:
         block_name = args.get("block")

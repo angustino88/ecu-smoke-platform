@@ -18,6 +18,8 @@
 
 **Test framework**
 
+- `each` runs steps once for each entry of a list, with `${item.value}`. The platform tests use it to check a signal with
+  several values. They also follow a fault from its cause to the internal state and then to the DTC
 - `python.run` calls a Python function of a project or a layer. Its arguments are checked before the run
 - `power.ramp` for slow drops and returns of the supply, `can.load` for the load of a bus, `can.unknown` for messages that
   are not in the database

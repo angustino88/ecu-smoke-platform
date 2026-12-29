@@ -484,3 +484,45 @@ def test_a_python_function_is_checked_without_running_it(files, tmp_path, step, 
     files.tests(f"tests:\n- {{id: A-001, title: Calls, steps: [{{python.run: {step}}}]}}")
     (planned,) = files.plan()
     assert planned.status == "invalid" and text in planned.reason
+
+
+def _with_values(layers, values, steps):
+    each = {"of": "${row.values}", "title": "t = ${item.t}", "steps": steps}
+    test = {
+        "id": "SIG-001",
+        "title": "Each value",
+        "for_each": "signals",
+        "steps": [{"each": each}],
+    }
+    lists = {"signals": {"fields": {"values": {"type": "rows"}}}}
+    layers.write("platform", {"each.yaml": yaml.safe_dump({"lists": lists, "tests": [test]})})
+    layers.data["lists"] = {"signals": [{"name": "A", **values}]}
+    return layers.plan()["SIG-001[A]"]
+
+
+def test_steps_run_for_each_entry_of_a_list(layers):
+    planned = _with_values(
+        layers, {"values": [{"t": "1ms"}, {"t": "2ms"}]}, [{"wait": "${item.t}"}]
+    )
+    assert planned.status == "ready"
+    parts = planned.steps[0].children
+    assert [part.text[0] for part in parts] == ["t = 1ms", "t = 2ms"]
+    assert [part.children[0].model.time for part in parts] == [0.001, 0.002]
+    planner = layers.load()
+    assert uses(planner.tests, planner.tests.tests["SIG-001"], before=False).values == []
+    text = specification(planner.tests, planner.project)
+    assert "For each entry of `row.values`" in text and "Wait `item.t`" in text
+
+
+@pytest.mark.parametrize(
+    ("values", "status", "reason"),
+    [
+        ({}, "not set up", "signals.values is missing"),
+        ({"values": []}, "invalid", "at least 1 item"),
+        ({"values": [{"t": "1ms"}, {"t": "soon"}]}, "invalid", "each[2]"),
+        ({"values": [{"t": "1ms"}, {"x": 1}]}, "not set up", "item.t is missing"),
+    ],
+)
+def test_a_wrong_entry_is_found_before_the_run(layers, values, status, reason):
+    planned = _with_values(layers, values, [{"wait": "${item.t}"}])
+    assert (planned.status, reason in planned.reason) == (status, True), planned.reason

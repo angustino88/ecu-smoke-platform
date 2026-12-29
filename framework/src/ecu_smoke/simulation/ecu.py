@@ -183,7 +183,10 @@ class SimulatedEcu:
             self.variables[config.variable] = config.substitute
         else:
             values = decode(definition, data)
-            self.variables[config.variable] = values[config.signal]
+            value = values[config.signal]
+            if self.broken("clips-signals"):  # only high values are wrong
+                value = min(value, 255)
+            self.variables[config.variable] = value
 
     def _accepts(self, name: str, item: _Input, data: bytes) -> bool:
         """What the E2E library of an ECU does"""
@@ -238,7 +241,10 @@ class SimulatedEcu:
             self._due[name] = max(due + (definition.cycle_time or 0) / 1000 * slower, now)
             values = self.database.initial(definition)
             for sent in self.config.sent.get(name, []):
-                values[sent.signal] = self.variables[sent.variable]
+                value = self.variables[sent.variable]
+                if self.broken("mixes-up-states"):  # all other values are right
+                    value = 3 - value if value in (1, 2) else value
+                values[sent.signal] = value
             data = definition.encode(values, strict=False)
             if protection := self.database.protection.get(name):
                 counter = self._counters[name] = protection.next(self._counters.get(name))
@@ -274,6 +280,8 @@ class SimulatedEcu:
                 elapsed,
                 lambda m=monitor: [(d, self.read_identifier(d)) for d in m.freeze_frame],
             )
+            if monitor.state and not self.broken("no-fault-state"):
+                self.variables[monitor.state] = self.memory.events[monitor.dtc].status & 1
             if monitor.reaction and not self.broken("no-reaction"):
                 self.variables[monitor.reaction] = self.memory.events[monitor.dtc].status & 1
         if self.broken("high-load"):

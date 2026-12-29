@@ -36,7 +36,7 @@ def rows(tests: TestSet, raw_steps: Any, prefix: str = "") -> list[tuple[str, st
                 text, expected = steps()[name].text(args)
             except KeyError as error:
                 raise SpecError(f"{name}: the field {error} is missing") from error
-            inner = args.get("steps", []) if name in ("group", "repeat") else []
+            inner = args.get("steps", []) if name in ("group", "repeat", "each") else []
         result.append((place, text, expected))
         result += rows(tests, inner, f"{place}.") if inner else []
     return result
