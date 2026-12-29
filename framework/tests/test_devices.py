@@ -169,14 +169,15 @@ def test_ssh_run_and_time_limit(ssh, monkeypatch):
         host.connect()
 
 
-def test_flash_over_ssh(ssh, files, monkeypatch):
+def test_flash_over_ssh(ssh, files, monkeypatch, tmp_path):
+    build = str(tmp_path / "app.hex")  # absolute, also on Windows
     upload = {"$hex": "/tmp/app.hex"}
     profile = FlashProfile.model_validate(
         {"route": "ssh", "host": "flash-pc", "upload": upload, "command": "flash.sh /tmp/app.hex"}
     )
-    context = Context(ssh, {"hex": "/builds/app.hex"})
+    context = Context(ssh, {"hex": build})
     assert flash(context, profile) == "exit code 0"
-    assert SshClient.uploads == [("/builds/app.hex", "/tmp/app.hex")]
+    assert SshClient.uploads == [(build, "/tmp/app.hex")]
     monkeypatch.setattr(SshClient, "channel", (b"no target", 3))
     with pytest.raises(BenchError, match="exit code 3: no target"):
         flash(context, profile)
