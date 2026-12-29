@@ -1,6 +1,6 @@
 /** Small rules of the pages, without React, so that they are easy to test */
-import type { Cause, History, Run } from '../api'
-import { duration } from '../ui/time'
+import type { Bench, Cause, History, Run } from '../api'
+import { ago, duration } from '../ui/time'
 
 export const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const EVERY = { '*': 'every day', '1-5': 'Monday to Friday' }
@@ -134,4 +134,27 @@ export function perDay(runs: { at: string }[], days: number, now = Date.now()): 
 export function passedOf(test: History['tests'][number]): number | null {
   const ran = Object.values(test.verdicts).filter((v) => v === 'passed' || v === 'failed' || v === 'error')
   return ran.length ? ran.filter((v) => v === 'passed').length / ran.length : null
+}
+
+export type Group = 'free' | 'busy' | 'blocked' | 'away'
+export const groupOf = (b: Pick<Bench, 'registered' | 'online' | 'blocked' | 'run'>): Group => (!b.registered || !b.online ? 'away' : b.blocked ? 'blocked' : b.run ? 'busy' : 'free')
+
+/** What a bench does, in one word or two and in one line */
+export function benchLine(b: Bench, now: number, me: string): { group: Group; short: string; text: string } {
+  const group = groupOf(b)
+  if (!b.registered) return { group, short: 'no agent', text: 'No agent yet' }
+  if (group === 'away') return { group, short: 'offline', text: b.run ? `Run ${b.run.id}, no contact` : b.last_seen ? `Last seen ${ago(b.last_seen, now)}` : 'Offline' }
+  if (group === 'blocked') return { group, short: 'blocked', text: b.blocked }
+  if (b.run) {
+    const left = b.run.usual ? progress(b.run.started_at, b.run.usual, now).text : ''
+    return { group, short: `run ${b.run.id}`, text: `Run ${b.run.id}${left && `, ${left.replace('About ', '').replace('Takes ', '')}`}` }
+  }
+  return b.booked_by ? { group, short: 'booked', text: `Booked by ${b.booked_by === me ? 'you' : b.booked_by}` } : { group, short: 'free', text: 'Free' }
+}
+
+/** The benches for a short list. Free and offline ones give way first, and the order stays as it was. */
+export function mostActive(benches: Bench[], most: number): Bench[] {
+  const rank: Group[] = ['busy', 'blocked', 'free', 'away']
+  const kept = new Set(benches.toSorted((a, b) => rank.indexOf(groupOf(a)) - rank.indexOf(groupOf(b))).slice(0, most))
+  return benches.filter((b) => kept.has(b))
 }

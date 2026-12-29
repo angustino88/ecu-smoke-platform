@@ -69,6 +69,7 @@ export function useQueryState(): [URLSearchParams, (changes: Record<string, stri
 const path = (...parts: (string | number)[]) => `/${parts.map((p) => encodeURIComponent(p)).join('/')}`
 export const inProject = (project: string, ...rest: (string | number)[]) => path('projects', project, ...rest)
 export const runPath = (id: number) => path('runs', id)
+export const benchPath = (name: string) => `/benches?bench=${encodeURIComponent(name)}`
 export const testPath = (project: string, id: string) => inProject(project, 'tests', id)
 
 /** Asks before the page is left. */

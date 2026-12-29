@@ -1,7 +1,7 @@
 import {
   Activity, Ban, Bug, Cable, CalendarClock, ChevronDown, CircleCheck, CircuitBoard, Cpu, HeartPulse, Monitor, Server, ToggleRight, Unlock, Unplug, Wrench, Zap, type LucideIcon,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { call, e, type Activity as Work, type Bench, type Past, type Run, type State } from '../api'
 import { Cells } from '../charts/marks'
 import { BenchTimeline } from '../charts/timeline'
@@ -9,19 +9,20 @@ import { useActivity, useApp, useBenches, useCanEdit, useReload } from '../data'
 import { go, runPath, useQueryState } from '../router'
 import { Badge, Choice, Dialog, duration, Empty, Failure, Field, Loading, Menu, Note, Page, Panel, SearchBox, StateIcon, Time, toast, useAction, useNow } from '../ui'
 import { whyWaiting } from './live'
-import { progress, wires, type Wire } from './logic'
+import { groupOf, progress, wires, type Group, type Wire } from './logic'
 
 export const benchState = (b: Bench): [State, string] =>
   !b.registered ? ['not run', 'No agent'] : !b.online ? ['error', 'Offline'] : b.blocked ? ['error', 'Blocked'] : b.run ? ['running', 'Working'] : ['ready', 'Free']
 
-type Group = 'free' | 'busy' | 'blocked' | 'away'
-const groupOf = (b: Bench): Group => (!b.registered || !b.online ? 'away' : b.blocked ? 'blocked' : b.run ? 'busy' : 'free')
-const GROUPS: { key: Group; name: string; about: string; tone: string; icon: LucideIcon }[] = [
+export const GROUPS: { key: Group; name: string; about: string; tone: string; icon: LucideIcon }[] = [
   { key: 'free', name: 'Free', about: 'Ready for the next run', tone: 'good', icon: CircleCheck },
   { key: 'busy', name: 'Working', about: 'A run goes on', tone: 'busy', icon: Activity },
   { key: 'blocked', name: 'Blocked', about: 'No run starts there', tone: 'warn', icon: Ban },
   { key: 'away', name: 'Offline', about: 'No contact, or no agent yet', tone: 'none', icon: Unplug },
 ]
+
+/** Brings the card of a bench into view */
+export const showBench = (name: string) => document.getElementById(`bench/${name}`)?.scrollIntoView({ block: 'center' })
 
 export function BenchesPage() {
   const { data, error } = useBenches()
@@ -29,13 +30,15 @@ export function BenchesPage() {
   const [search, setSearch] = useState('')
   const show = query.get('show') ?? '', hours = query.get('hours') ?? '24'
   const activity = useActivity(hours)
+  const chosen = query.get('bench') ?? '', loaded = Boolean(data)
+  useEffect(() => { if (chosen && loaded) showBench(chosen) }, [chosen, loaded])
   const shown = data?.filter((b) => (!show || groupOf(b) === show) && `${b.name} ${b.title} ${b.capabilities.join(' ')}`.toLowerCase().includes(search.toLowerCase()))
   return <Page title="Benches" about="Computers with an ECU, its supply and its tools. Each runs one job at a time">
     <Failure error={error ?? activity.error} />
     {!data ? !error && <Loading /> : !data.length ? <Panel><Empty icon={<CircuitBoard />} title="No bench yet">Benches are files in the folder benches of the assets repository.</Empty></Panel> : <>
       <div className="tiles" role="group" aria-label="State of the benches">{GROUPS.map(({ key, name, about, tone, icon: Shape }) => {
         const count = data.filter((b) => groupOf(b) === key).length
-        return <button key={key} className={`tile status ${count ? tone : 'none'}`} aria-pressed={show === key} onClick={() => setQuery({ show: show === key ? null : key })}>
+        return <button key={key} className={`tile status ${count ? tone : 'none'}`} aria-pressed={show === key} onClick={() => setQuery({ show: show === key ? null : key, bench: null })}>
           <span className="disc" aria-hidden><Shape /></span><span>{name}</span><strong>{count}</strong><small>{about}</small>
         </button>
       })}</div>
@@ -49,7 +52,7 @@ export function BenchesPage() {
       </Panel>
       {data.length > 6 && <div className="filters"><SearchBox value={search} onChange={setSearch} placeholder="Search name or what it can do" wait={0} /></div>}
       {!shown!.length && <Panel><Empty title="No bench fits" action={<button className="button" onClick={() => { setQuery({ show: null }); setSearch('') }}>Show all benches</button>} /></Panel>}
-      <div className="benches">{shown!.map((bench) => <BenchCard key={bench.name} bench={bench} past={activity.data?.benches[bench.name]} />)}</div>
+      <div className="benches">{shown!.map((bench) => <BenchCard key={bench.name} bench={bench} chosen={bench.name === chosen} past={activity.data?.benches[bench.name]} />)}</div>
     </>}
   </Page>
 }
@@ -82,7 +85,7 @@ export function RunProgress({ started, usual }: { started: string; usual: number
   return <div className="going"><progress max={1} value={share} aria-label="Time of the run" /><p><span className="num">{duration(seconds)}</span><span>{text}</span></p></div>
 }
 
-function BenchCard({ bench, past }: { bench: Bench; past?: Past[] }) {
+function BenchCard({ bench, chosen, past }: { bench: Bench; chosen: boolean; past?: Past[] }) {
   const { user } = useApp()
   const canEdit = useCanEdit()
   const reload = useReload()
@@ -91,7 +94,7 @@ function BenchCard({ bench, past }: { bench: Bench; past?: Past[] }) {
   const change = (method: string, path: string, body?: unknown) => act(async () => { await call(method, `/benches/${e(bench.name)}/${path}`, body); await reload('benches') })
   const [state, text] = benchState(bench)
   const mine = bench.booked_by === user.name || user.role === 'admin'
-  return <Panel className="bench" flush title={bench.name} about={bench.title} actions={<Badge state={state}>{text}</Badge>}>
+  return <Panel id={`bench/${bench.name}`} className={`bench ${chosen ? 'chosen' : ''}`} flush title={bench.name} about={bench.title} actions={<Badge state={state}>{text}</Badge>}>
     <div className="inside" style={{ padding: 16 }}>
       <Wiring bench={bench} />
       {bench.run && <div><p>Works on <a href={runPath(bench.run.id)}>run {bench.run.id}, {bench.run.title}</a></p><RunProgress started={bench.run.started_at} usual={bench.run.usual} /></div>}

@@ -1,10 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
 import {
-  Check, ChevronsUpDown, CircuitBoard, FileCheck2, FlaskConical, Gauge, Keyboard, LogOut, Menu as MenuIcon, Monitor, Moon, Package, Play, Search, Settings, SlidersHorizontal, Sun, Table2, Workflow, type LucideIcon,
+  Check, ChevronsUpDown, FileCheck2, FlaskConical, Gauge, Keyboard, LogOut, Menu as MenuIcon, Monitor, Moon, Package, PanelLeftClose, PanelLeftOpen, Play, Search, Settings, SlidersHorizontal, Sun, Table2, Workflow, type LucideIcon,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactElement } from 'react'
 import { get, type Projects, type Question, type User } from '../api'
-import { App, useBenches } from '../data'
+import { App, useActivity } from '../data'
 import { BenchesPage } from '../pages/BenchesPage'
 import { BuildsPage } from '../pages/BuildsPage'
 import { CoveragePage } from '../pages/CoveragePage'
@@ -19,8 +19,9 @@ import { RunsPage } from '../pages/RunsPage'
 import { SettingsPage } from '../pages/SettingsPage'
 import { TestPage } from '../pages/TestPage'
 import { TestsPage } from '../pages/TestsPage'
-import { askWith, go, inProject, runPath, useRoute } from '../router'
-import { Dialog, Empty, Failure, IconButton, Loading, Menu, sure, useKeys, useNow } from '../ui'
+import { askWith, go, inProject, useRoute } from '../router'
+import { Dialog, Empty, Failure, IconButton, Loading, Menu, sure, Tip, useKeys, useNow } from '../ui'
+import { Lab } from './Lab'
 import { Palette } from './Palette'
 
 askWith(() => sure('Leave this page?', 'Your changes are not saved.', 'Leave without saving'))
@@ -43,6 +44,8 @@ export function Shell({ user, dev, onLogout }: { user: User; dev: boolean; onLog
   const [searching, setSearching] = useState(false)
   const [help, setHelp] = useState(false)
   const [open, setOpen] = useState(false)
+  const [narrow, setNarrow] = useState(() => localStorage.getItem('menu') === 'narrow')
+  const past = useActivity('24').data?.benches ?? {}
   const named = parts[0] === 'projects' ? parts[1] ?? '' : ''
   const known = projects?.projects ?? []
   const wrong = Boolean(projects && named && !known.some((p) => p.name === named))
@@ -59,28 +62,33 @@ export function Shell({ user, dev, onLogout }: { user: User; dev: boolean; onLog
     addEventListener('keydown', press)
     return () => removeEventListener('keydown', press)
   }, [])
-  useKeys({ '/': () => setSearching(true), '?': () => setHelp(true) })
+  const fold = () => { localStorage.setItem('menu', narrow ? 'wide' : 'narrow'); setNarrow(!narrow) }
+  useKeys({ '/': () => setSearching(true), '?': () => setHelp(true), m: fold })
 
-  const entry = ({ key, title: name, icon: Shape }: Entry, to: string) => (
-    <a key={key} href={to} aria-current={page === key ? 'page' : undefined}><Shape aria-hidden />{name}</a>
-  )
+  const running = Object.values(past).flat().filter((r) => r.state === 'running' && r.project === project).length
+  /** The narrow menu has only icons, so each says its name when the pointer is over it */
+  const hint = (name: string, child: ReactElement) => (narrow ? <Tip key={name} side="right" text={name}>{child}</Tip> : child)
   return <App value={{ user, project, projects: projects ?? NOTHING }}>
-    <div className="top"><IconButton name="Menu" onClick={() => setOpen(true)}><MenuIcon /></IconButton><span className="brand"><img src="/icon.svg" alt="" />ECU Smoke Test</span></div>
-    <div className="shell">
+    <div className="top"><IconButton name="Menu" onClick={() => setOpen(true)}><MenuIcon /></IconButton><span className="brand"><img src="/icon.svg" alt="" />ECU Smoke Test</span><IconButton name="Search" onClick={() => setSearching(true)}><Search /></IconButton></div>
+    <div className={`shell ${narrow ? 'narrow' : ''}`}>
       {open && <button className="menu-back" aria-label="Close the menu" onClick={() => setOpen(false)} />}
-      <aside className={`side ${open ? 'open' : ''}`}>
-        <a className="brand" href="/"><img src="/icon.svg" alt="" />ECU Smoke Test</a>
+      <aside className={`side ${open ? 'open' : ''}`} onClick={(event) => { if ((event.target as Element).closest('a')) setOpen(false) }}>
+        <div className="side-head">
+          <a className="brand" href="/"><img src="/icon.svg" alt="" /><span className="word">ECU Smoke Test</span></a>
+          <IconButton name={narrow ? 'Wide menu' : 'Narrow menu'} onClick={fold}>{narrow ? <PanelLeftOpen /> : <PanelLeftClose />}</IconButton>
+        </div>
         <Menu align="start" items={known.map((p) => ({ name: p.title, about: p.name, checked: p.name === project, onSelect: () => void go(inProject(p.name, named ? page : 'overview')) }))}
-          trigger={<button className="switch"><span><small>Project</small><br />{title}</span><ChevronsUpDown /></button>} />
-        <button className="find" onClick={() => setSearching(true)}><Search /><span>Search</span><kbd>Ctrl K</kbd></button>
-        <nav aria-label="Pages">
-          {project && PAGES.map(({ group, pages }) => <div key={group}><h2>{group}</h2>{pages.map((p) => entry(p, inProject(project, p.key)))}</div>)}
-          <h2>Lab</h2>
-          {entry({ key: 'benches', title: 'Benches', icon: CircuitBoard }, '/benches')}
-          {user.role === 'admin' && entry({ key: 'settings', title: 'Settings', icon: Settings }, '/settings')}
+          trigger={<button className="switch" title={narrow ? title : undefined}><i className="initials" aria-hidden>{initials(title)}</i><span className="word"><small>Project</small><br />{title}</span><ChevronsUpDown className="word" /></button>} />
+        {hint('Search', <button className="find" onClick={() => setSearching(true)}><Search /><span className="word">Search</span><kbd className="word">Ctrl K</kbd></button>)}
+        <nav className="pages" aria-label="Pages">
+          {project && PAGES.map(({ group, pages }) => <div key={group}><h2><span className="word">{group}</span></h2>{pages.map(({ key, title: name, icon: Shape }) => hint(name,
+            <a key={key} href={inProject(project, key)} aria-current={page === key ? 'page' : undefined}><Shape aria-hidden /><span className="word">{name}</span>{key === 'runs' && running > 0 && <span className="count">{running}<span className="word"> running</span></span>}</a>))}</div>)}
         </nav>
-        <Lab />
-        <Person user={user} dev={dev} onHelp={() => setHelp(true)} onLogout={onLogout} />
+        <Lab here={page === 'benches'} />
+        <div className="side-foot">
+          <Person user={user} dev={dev} onHelp={() => setHelp(true)} onLogout={onLogout} />
+          {user.role === 'admin' && <Tip text="Settings"><a className="icon-button" href="/settings" aria-label="Settings" aria-current={page === 'settings' ? 'page' : undefined}><Settings /></a></Tip>}
+        </div>
       </aside>
       <main className="content">
         <Questions here={page === 'runs' && !named ? Number(rest[0]) : 0} />
@@ -106,16 +114,7 @@ export function Shell({ user, dev, onLogout }: { user: User; dev: boolean; onLog
   </App>
 }
 
-/** The state of the benches is always in view, because everything waits for them */
-function Lab() {
-  const benches = useBenches().data
-  if (!benches?.length) return null
-  return <nav className="lab" aria-label="State of the benches">{benches.slice(0, 6).map((b) => {
-    const [tone, text] = !b.registered || !b.online ? ['off', 'offline'] : b.blocked ? ['warn', 'blocked'] : b.run ? ['busy', `run ${b.run.id}`] : ['good', 'free']
-    return <a key={b.name} href={b.run ? runPath(b.run.id) : '/benches'}><i className={`dot ${tone}`} aria-hidden />{b.name}<small>{text}</small></a>
-  })}</nav>
-}
-
+const initials = (name: string) => name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase()
 const ROLE = { viewer: 'Viewer', tester: 'Tester', admin: 'Administrator' }
 
 function Person({ user, dev, onHelp, onLogout }: { user: User; dev: boolean; onHelp: () => void; onLogout: () => void }) {
@@ -124,22 +123,19 @@ function Person({ user, dev, onHelp, onLogout }: { user: User; dev: boolean; onH
     if (next) { document.documentElement.dataset.theme = next; localStorage.setItem('theme', next) } else { delete document.documentElement.dataset.theme; localStorage.removeItem('theme') }
     setTheme(next)
   }
-  const initials = user.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase()
-  return <div>
-    <Menu align="start" items={[
+  return <Menu align="start" items={[
       { name: 'Light', icon: <Sun />, checked: theme === 'light', onSelect: () => use('light') },
       { name: 'Dark', icon: <Moon />, checked: theme === 'dark', onSelect: () => use('dark') },
       { name: 'As the system', icon: <Monitor />, checked: !theme, onSelect: () => use('') },
       null,
       { name: 'Keys', icon: <Keyboard />, onSelect: onHelp },
       { name: 'Sign out', icon: <LogOut />, onSelect: onLogout },
-    ]} trigger={<button className="who"><i aria-hidden>{initials}</i><span>{user.name}<small>{dev ? 'Test server' : ROLE[user.role]}</small></span><ChevronsUpDown /></button>} />
-  </div>
+    ]} trigger={<button className="who"><i className="initials" aria-hidden>{initials(user.name)}</i><span className="word">{user.name}<small>{dev ? 'Test server' : ROLE[user.role]}</small></span><ChevronsUpDown className="word" /></button>} />
 }
 
 const Keys = ({ onClose }: { onClose: () => void }) => <Dialog title="Keys" onClose={onClose}>
   <dl className="devices">
-    {[['Ctrl K or /', 'Search for pages, tests, runs and builds'], ['Ctrl S', 'Save a test, a pipeline or the project data'], ['?', 'Show this list'], ['j and k', 'Next and previous test of a run'], ['f', 'Next failure of a run'], ['r', 'Review the failure'], ['← →', 'Move in a chart, Enter opens the run']].map(([key, text]) => <div key={key}><dt><code>{key}</code></dt><dd>{text}</dd></div>)}
+    {[['Ctrl K or /', 'Search for pages, tests, runs and builds'], ['Ctrl S', 'Save a test, a pipeline or the project data'], ['m', 'Make the menu narrow or wide'], ['?', 'Show this list'], ['j and k', 'Next and previous test of a run'], ['f', 'Next failure of a run'], ['r', 'Review the failure'], ['← →', 'Move in a chart, Enter opens the run']].map(([key, text]) => <div key={key}><dt><code>{key}</code></dt><dd>{text}</dd></div>)}
   </dl>
   <footer><button className="button" onClick={onClose}><Check />Close</button></footer>
 </Dialog>
