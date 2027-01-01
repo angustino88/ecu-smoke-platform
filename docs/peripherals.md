@@ -81,11 +81,25 @@ devices:
 
 Take the commands from the manual of your device. Those above are examples.
 
+## The supply as a peripheral
+
+| Question | Step |
+|---|---|
+| Does the ECU work at this voltage? | `power.set` |
+| Does it start again after a weak battery? | `power.ramp` |
+| Does it go on while the engine starts? | `power.profile` with time and voltage of each point |
+| How much current does it take? | `power.expect` |
+
+A bench supply needs some 10 ms for each value, and some models more. `power.profile` measures how late each point has come: more than
+`max_delay` is an error of the bench, because the ECU has then seen something else. This is the time of the command. The output itself can
+be slower, above all downwards without a load, so look at it once with an oscilloscope. Pulses of some ms, as in ISO 7637-2, need a generator.
+
 ## The CAN bus
 
 | Question | Step |
 |---|---|
 | Does a message come in time? | `can.cycle` |
+| Was it ever missing while other steps were running? | `can.gap` |
 | Is a signal right? | `can.expect`, `can.signal` |
 | Are counter and checksum right? | `can.protection` |
 | How busy is the bus? | `can.load` |

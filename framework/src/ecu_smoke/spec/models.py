@@ -482,12 +482,40 @@ class Rail(Model):
     current: float = Field(description="Current limit in A")
     max_voltage: float
     min_voltage: float = 0.0
+    trip_current: float | None = Field(
+        None, gt=0, description="A. If it takes more for `trip_time`, the bench switches it off"
+    )
+    trip_time: Duration = Field("500ms", validate_default=True)
 
     @model_validator(mode="after")
     def _limits(self) -> Rail:
+        if self.trip_current is not None and self.trip_current >= self.current:
+            raise ValueError(
+                "trip_current must be lower than current, the limit of the supply. Else the "
+                "supply limits the current first, and nobody sees it"
+            )
         if not self.min_voltage <= self.voltage <= self.max_voltage:
             raise ValueError("voltage must be between min_voltage and max_voltage")
         return self
+
+
+class NeverTogether(Model):
+    lines: Annotated[list[str], Field(min_length=2)]
+    reason: Reason
+
+
+class Safety(Model):
+    """What the bench does by itself while nobody looks. With it, each run has supply.csv."""
+
+    period: Duration = Field(
+        "500ms", validate_default=True, description="How often voltage and current are read"
+    )
+    never_together: list[NeverTogether] = Field(
+        [], description="Lines of which only one can be active at a time"
+    )
+    max_active: dict[str, Duration] = Field(
+        {}, description="Line and the longest time. Then the bench releases it"
+    )
 
 
 class Equipment(Model):
@@ -509,6 +537,10 @@ class BenchConfig(Model):
     devices: dict[str, dict[str, Any]] = {}
     rails: dict[str, Rail] = {}
     equipment: dict[str, Equipment] = Field({}, description="Measuring devices, with calibration")
+    safety: Safety | None = None
+    self_test: Steps = Field(
+        [], description="Steps that show that the bench itself works: `ecu-smoke check --self-test`"
+    )
     folder: Path = Field(Path("."), exclude=True)
 
     @model_validator(mode="after")
@@ -517,3 +549,26 @@ class BenchConfig(Model):
             if rail.device not in self.devices:
                 raise ValueError(f"rail {name}: there is no device {rail.device}")
         return self
+
+    @model_validator(mode="after")
+    def _lines(self) -> BenchConfig:
+        """A line that is there twice would switch the wrong relay, and nobody would notice."""
+        found: dict[str, str] = {}
+        for device, settings in self.devices.items():
+            lines = settings.get("lines")
+            for line in lines if isinstance(lines, dict) else {}:
+                if line in found:
+                    raise ValueError(f"line {line} is there twice: {found[line]} and {device}")
+                found[line] = device
+        if self.safety:
+            named = {x for rule in self.safety.never_together for x in rule.lines}
+            if unknown := sorted((named | set(self.safety.max_active)) - set(found)):
+                raise ValueError(f"safety: there is no line {', '.join(unknown)}")
+        return self
+
+    @property
+    def supervised(self) -> Safety | None:
+        """A limit for the current needs somebody who looks at it."""
+        if self.safety is None and any(r.trip_current for r in self.rails.values()):
+            return Safety.model_validate({})
+        return self.safety

@@ -49,6 +49,10 @@ class Device(ABC):
     @abstractmethod
     def close(self) -> None: ...
 
+    def probe(self) -> None:
+        """Raises BenchError if the connection is lost. Only between two tests."""
+        self.identify()
+
 
 class Debugger(Device):
     kind = "debugger"

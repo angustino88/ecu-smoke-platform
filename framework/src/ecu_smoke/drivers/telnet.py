@@ -19,6 +19,8 @@ class Telnet:
     def __init__(self, host: str, port: int, timeout: float) -> None:
         self._timeout = timeout
         self._socket = socket.create_connection((host, port), timeout)
+        # Otherwise each command waits about 40 ms for the one before.
+        self._socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self._raw = bytearray()  # received, but not yet understood
         self._text = bytearray()
         end = time.monotonic() + timeout

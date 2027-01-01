@@ -106,6 +106,8 @@ class RunResult:
     release: ReleaseResult | None = None  # only if the project has criteria
     duration: float = 0.0
     problem: str = ""  # that ended the whole run
+    unsafe: str = ""  # what may still be on, although the run has ended
+    supply: list[Measurement] = field(default_factory=list)  # over the whole run
     stages: list[StageResult] = field(default_factory=list)
     tests: list[TestResult] = field(default_factory=list)
 

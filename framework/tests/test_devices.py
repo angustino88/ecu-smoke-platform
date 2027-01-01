@@ -1,7 +1,9 @@
 """Drivers of real devices with a stand-in for the library of the manufacturer, and flashing"""
 
+import socket
 import subprocess
 import sys
+import time
 import types
 
 import pytest
@@ -589,6 +591,18 @@ def test_an_output_that_its_protection_switches_off_is_a_bench_error(toellner, m
     device.trips = True
     with pytest.raises(BenchError, match="channel 1 stays off. Has its protection"):
         supply.switch(1, True)
+
+
+def test_commands_do_not_wait_for_each_other(toellner, files):
+    """Without TCP_NODELAY, each of them takes 40 ms."""
+    project, config, _ = files.load()
+    with Bench(config, project) as bench:
+        start = time.monotonic()
+        for _ in range(20):
+            bench.devices["dp832"].set_output(1, 5, 1)
+        assert time.monotonic() - start < 0.4
+    telnet = toellner[1]._visa._socket
+    assert telnet.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY)
 
 
 def test_telnet_without_an_answer(files):

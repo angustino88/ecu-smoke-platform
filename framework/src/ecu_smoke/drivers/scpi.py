@@ -1,6 +1,7 @@
 """The connection to a device with SCPI commands: over LAN, serial, USB or Telnet"""
 
 import re
+import socket
 from typing import Any
 
 from ecu_smoke.drivers.base import Device, DeviceConfig
@@ -23,6 +24,12 @@ class ScpiDevice(Device):
     error_bits: int | None
     _visa: Any = None  # pyvisa has no types
 
+    def probe(self) -> None:
+        # After a lost answer, each question gets that of the one before. So look at what it says.
+        found = self.identify()
+        if self.identity.lower() not in found.lower():
+            raise BenchError(f"{self.name}: expected {self.identity}, but it is {found}")
+
     def connect(self) -> None:
         self._failure: tuple[type[Exception], ...] = (OSError,)
         try:
@@ -32,9 +39,7 @@ class ScpiDevice(Device):
                 self._visa = self._open()
         except Exception as error:  # pyvisa-py raises a plain Exception, above all on Windows
             raise BenchError(f"{self.name} does not answer at {self.config.address}") from error
-        found = self.identify()
-        if self.identity.lower() not in found.lower():
-            raise BenchError(f"{self.name}: expected {self.identity}, but it is {found}")
+        self.probe()
         for command in self.setup:
             self._do(command)
 
@@ -50,6 +55,11 @@ class ScpiDevice(Device):
         )
         if self.config.baud:
             resource.baud_rate = self.config.baud
+        if self.config.address.upper().endswith("::SOCKET"):
+            # Otherwise each command waits about 40 ms for the one before. pyvisa-py has an
+            # attribute for it, but cannot set it.
+            session = resource.visalib.sessions[resource.session]
+            session.interface.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         return resource
 
     def _ask(self, command: str) -> str:

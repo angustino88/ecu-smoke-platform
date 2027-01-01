@@ -82,6 +82,54 @@ For CAN FD, set `fd: true` and `data_bitrate`. Without `data_bitrate`, the data 
 For a Toellner with another voltage, see [extending.md](extending.md). After each switching the supply is asked whether
 its output is really on or off. An output that its protection has switched off is an error of the bench, not of the ECU.
 
+## Protection
+
+What the bench does by itself, because nobody looks at night. All of it belongs into the bench file:
+
+```yaml
+rails:
+  KL30:
+    {device: dp832, channel: 1, voltage: 13.5, current: 3.0, min_voltage: 6, max_voltage: 16,
+     trip_current: 2.5, trip_time: 500ms}
+safety:
+  period: 500ms
+  never_together:
+    - {lines: [KL30_TO_PIN7, GND_TO_PIN7], reason: Short circuit of the battery}
+  max_active: {STARTER_RELAY: 5s}
+```
+
+| Setting | What happens |
+|---|---|
+| `current` | The supply itself limits the current. This works also if the PC hangs, so keep it as low as the ECU allows |
+| `trip_current`, `trip_time` | If the ECU takes more for this time, all rails are switched off. The test fails, the rest does not run, and on the server the bench is blocked until somebody has looked. It must be lower than `current` |
+| `never_together` | Only one of these lines can be active. The command for the second one is never sent, and the test is an error |
+| `max_active` | A line that is active for longer is released, and the test is an error |
+| `period` | How often voltage and current are read. Each time takes some ms of the connection to the supply |
+
+With `safety` or a `trip_current`, each run has the file `supply.csv` and the report shows voltage and current over the whole
+run. This is a protection of ECU and bench, not of people: for that, a bench needs a fuse and an emergency stop.
+
+**A device that gets lost.** After a test with an error, each supply, IO device and debugger is asked whether it is still there. If
+not, it is connected again, up to three times, and switched off. The test stays an error, and the next one starts with a new
+power-on. If a power supply does not come back, the run ends. If something cannot be switched off at the end, report and command line
+say **Not safe** with the name of the rail, and the server blocks the bench.
+
+## Self-test
+
+`ecu-smoke check` asks each device who it is. This does not show that a relay switches or that a cable is right. So give the
+bench some steps of its own:
+
+```yaml
+self_test:
+  - power.on:
+  - power.expect: {rail: KL30, quantity: voltage, min: 13.3, max: 13.7, within: 1s}
+  - io.set: {line: TEST_OUT, active: true}
+  - io.expect: {line: TEST_IN, equals: 1, within: 100ms}        # a wire from one to the other
+```
+
+`ecu-smoke check --self-test -p <project> -b <bench>` runs them and writes a report. It ends with 1 if the bench does not work, so it can
+stand before a run at night. `validate` finds mistakes in these steps without the bench.
+
 ## Pins and measuring devices
 
 [peripherals.md](peripherals.md) has the lines of NI devices, dividers, PWM, and how a multimeter or an electronic load is

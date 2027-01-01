@@ -37,6 +37,20 @@
 - `data_bitrate` without `fd: true` is now an error of the bench file
 - The simulated ECU has pins, an ADC and timers, which can be broken too
 
+**Control of the hardware**, see `docs/bench-setup.md`
+
+- **Corrected:** each command to a supply on a raw socket or Telnet waited 40 ms for the one before
+- **Corrected:** if a supply could not be switched off at the end of a run, nobody heard about it. Now it is connected again for
+  that, and otherwise report, command line and server say that the bench is not safe
+- `trip_current` switches the ECU off when it takes too much current, and blocks the bench on the server
+- `safety` in the bench file: lines that must never be active together, and the longest time for a line
+- `supply.csv` and the report show voltage and current over the whole run
+- A supply, IO device or debugger that was lost is connected again before the next test
+- `self_test` in the bench file and `ecu-smoke check --self-test` show that relays and cables work
+- `power.profile` for the start of an engine and other voltages over time, and `can.gap` for the longest pause of a message
+- `power.on` waits until 200 ms have passed since `power.off`. Without it, an ECU can keep its RAM and not start again
+- Two lines with the same name in one bench file are now an error
+
 **Test framework**
 
 - `each` runs steps once for each entry of a list, with `${item.value}`. The platform tests use it to check a signal with

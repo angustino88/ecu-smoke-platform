@@ -124,6 +124,8 @@ def evaluate(result: RunResult, release: Release, expected: Iterable[PlannedTest
     def wrong() -> Iterable[tuple[str, str]]:
         if result.problem:
             yield "", result.problem
+        if result.unsafe:
+            yield "", result.unsafe
         for key, test in tests.items():
             if test.verdict in ("failed", "error"):
                 yield key, f"{test.verdict}, {test.reason}"

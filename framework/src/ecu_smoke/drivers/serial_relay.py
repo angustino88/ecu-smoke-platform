@@ -67,6 +67,13 @@ class SerialRelay(IoDevice):
     def identify(self) -> str:
         return f"Relay module on {self._serial.port}, {len(self.lines)} lines"
 
+    def probe(self) -> None:
+        """Most modules never answer, but the port says whether its USB adapter is still there."""
+        try:
+            self._serial.in_waiting  # noqa: B018
+        except self._failure as error:
+            raise BenchError(f"{self.name}: its port is gone ({error})") from error
+
     def set(self, line: str, value: bool | float) -> None:
         config = self.config.lines[line]
         try:

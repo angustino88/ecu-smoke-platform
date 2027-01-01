@@ -65,6 +65,8 @@ class SimulatedEcu:
                 self._hangs = self.broken("hangs-after-slow-drop")
             elif voltage == 0 and before >= RUNS_FROM:
                 self._hangs = False
+            if voltage < self.runs_from:
+                self.running = False  # at once, also if it comes back before the next look
 
     @property
     def runs_from(self) -> float:
@@ -78,7 +80,9 @@ class SimulatedEcu:
             return 0.0
         if self.asleep:
             return self.config.sleep_current
-        return 4.0 if self.broken("high-current") else self.config.current
+        if self.broken("overload"):
+            return 2.95
+        return 2.7 if self.broken("high-current") else self.config.current
 
     # ---- Life
 

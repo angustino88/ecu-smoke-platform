@@ -116,7 +116,7 @@ export function RunPage({ id }: { id: number }) {
 }
 
 const FILES: Record<string, string> = {
-  'report.html': 'for people', 'result.json': 'everything as data', 'junit.xml': 'for other tools', 'measurements.csv': 'for a spreadsheet', 'run.log': 'what the bench has done', 'worker.log': 'messages of the program',
+  'report.html': 'for people', 'result.json': 'everything as data', 'junit.xml': 'for other tools', 'measurements.csv': 'for a spreadsheet', 'supply.csv': 'voltage and current over the whole run', 'run.log': 'what the bench has done', 'worker.log': 'messages of the program',
 }
 
 /** The criteria help a person to decide. They do not release anything. */

@@ -1,9 +1,11 @@
 import time
-from typing import ClassVar, Literal
+from itertools import pairwise
+from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from ecu_smoke.engine.context import Context
+from ecu_smoke.errors import BenchError
 from ecu_smoke.spec.models import BenchConfig
 from ecu_smoke.spec.types import Duration
 from ecu_smoke.steps.base import NumberCheck, Step, limits, step, timing
@@ -14,6 +16,37 @@ def outside(bench: BenchConfig, name: str, voltage: float) -> str:
     if not rail or rail.min_voltage <= voltage <= rail.max_voltage:
         return ""
     return f"{name} of the bench goes only from {rail.min_voltage:g} to {rail.max_voltage:g} V"
+
+
+PAUSE = 0.05  # s between two values. A supply needs some ms for each command.
+
+
+def follow(ctx: Context, name: str, points: list[tuple[float, float]]) -> float:
+    """Sets the voltage along the lines between the points, each with its time in s and V. Every
+    point is sent, also if the supply is too slow for it. The result is the longest delay in s."""
+    bench, rail = ctx.bench, ctx.bench.rail(name)
+    off = rail.voltage * 0.4  # below it an ECU has surely lost its RAM
+    ctx.undo(f"set {name} back", lambda: bench.set_voltage(name, rail.voltage))
+    start, longest = time.monotonic(), 0.0
+    lost, back = bench.set_voltage_of(name) < off, False
+    for (begin, first), (end, last) in pairwise([(0.0, bench.set_voltage_of(name)), *points]):
+        while (now := time.monotonic() - start) < end:
+            part = (now - begin) / (end - begin)
+            if first != last:
+                bench.set_voltage(name, round(first + (last - first) * max(part, 0), 3))
+            left = end - (time.monotonic() - start)
+            ctx.sleep(max(min(PAUSE, left), 0))
+        bench.set_voltage(name, last)
+        longest = max(longest, time.monotonic() - start - end)
+        if last < off:
+            ctx.forget_memory()
+            lost = True
+        elif lost:
+            ctx.powered_at = start + begin
+            lost, back = False, True
+    if back:
+        bench.reconnect_debugger()
+    return longest
 
 
 class _Rails(Step):
@@ -32,7 +65,14 @@ class _Rails(Step):
 class PowerOn(_Rails):
     """Switches rails on with the voltage and the limits of the bench file"""
 
+    off_time: Duration = Field(
+        "200ms",
+        validate_default=True,
+        description="Since `power.off`, at least. An ECU keeps its RAM for a moment",
+    )
+
     def run(self, ctx: Context):
+        ctx.sleep(max(0.0, ctx.off_at + self.off_time - time.monotonic()))
         ctx.power_on(self.rails)
 
     @classmethod
@@ -103,7 +143,6 @@ class PowerRamp(Step):
     )
     time: Duration = Field(description="For the whole way")
     slow = True
-    PAUSE: ClassVar[float] = 0.05  # between two values. A supply needs some ms for each command.
 
     def needs(self, project):
         return {f"rail:{self.rail}"}
@@ -112,26 +151,66 @@ class PowerRamp(Step):
         return "" if self.to is None else outside(bench, self.rail, self.to)
 
     def run(self, ctx: Context):
-        bench, rail = ctx.bench, ctx.bench.rail(self.rail)
-        to = rail.voltage if self.to is None else self.to
-        first, start = bench.set_voltage_of(self.rail), time.monotonic()
-        off = rail.voltage * 0.4  # below it an ECU has surely lost its RAM
-        ctx.undo(f"set {self.rail} back", lambda: bench.set_voltage(self.rail, rail.voltage))
-        while (part := (time.monotonic() - start) / max(self.time, 1e-9)) < 1:
-            bench.set_voltage(self.rail, round(first + (to - first) * part, 3))
-            ctx.sleep(self.PAUSE)
-        bench.set_voltage(self.rail, to)
-        if to < off:
-            ctx.forget_memory()
-        elif first < off:
-            ctx.powered_at = start
-            bench.reconnect_debugger()
+        to = ctx.bench.rail(self.rail).voltage if self.to is None else self.to
+        first, start = ctx.bench.set_voltage_of(self.rail), time.monotonic()
+        follow(ctx, self.rail, [(self.time, to)])
         return f"from {first:g} V to {to:g} V in {time.monotonic() - start:.1f} s"
 
     @classmethod
     def text(cls, a):
         to = "its normal voltage" if a.get("to") is None else f"{a['to']} V"
         return f"Change {a['rail']} slowly to {to}, in {a['time']}", ""
+
+
+@step("power.profile")
+class PowerProfile(Step):
+    """Changes the voltage of a rail along several points, such as the start of an engine. Between
+    two points it follows a line. Two points at the same time are a jump. A bench supply needs some
+    10 ms for each value, so shorter pulses need a generator. The end of the test sets it back."""
+
+    rail: str
+    points: list[tuple[Duration, float]] = Field(
+        min_length=2,
+        description="Time since the start, and V within the limits of the bench file",
+        examples=[[["0s", 13.5], ["100ms", 6.5], ["1s", 6.5], ["1.5s", 13.5]]],
+    )
+    max_delay: Duration = Field(
+        "100ms",
+        validate_default=True,
+        description="How late a point may come. More is an error of the bench",
+    )
+    slow = True
+
+    @model_validator(mode="after")
+    def _order(self):
+        times = [time for time, _ in self.points]
+        if times[0] or times != sorted(times):
+            raise ValueError("the points must start at 0s and be in the order of their time")
+        return self
+
+    def needs(self, project):
+        return {f"rail:{self.rail}"}
+
+    def missing(self, bench):
+        return next(filter(None, (outside(bench, self.rail, v) for _, v in self.points)), "")
+
+    def run(self, ctx: Context):
+        late = follow(ctx, self.rail, self.points)
+        ctx.measure("latest point", late * 1000, "ms", high=self.max_delay * 1000)
+        if late > self.max_delay:
+            raise BenchError(
+                f"the supply was up to {late * 1000:.0f} ms late, at most "
+                f"{self.max_delay * 1000:.0f} ms are allowed, so the ECU has seen another profile"
+            )
+        lowest = min(voltage for _, voltage in self.points)
+        return f"down to {lowest:g} V, at most {late * 1000:.0f} ms late"
+
+    @classmethod
+    def text(cls, a):
+        points = a["points"]
+        if isinstance(points, list):
+            points = ", ".join(f"{v} V at {t}" for t, v in points)
+        return f"Change {a['rail']} along {points}", ""
 
 
 @step("power.expect")

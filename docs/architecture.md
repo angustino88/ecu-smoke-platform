@@ -5,7 +5,8 @@ test files (YAML) ──> spec/     reads and checks files, puts the layers on t
 project, bench    ──> engine/   plan: fills in project data, checks every step before the run
                       engine/   runner: runs steps, decides the verdict, always cleans up
                       steps/    one class for each step: fields, text for people, action
-                      bench.py  everything that is connected
+                      bench.py  everything that is connected, switches off at the end
+                      safety.py rules for lines, a thread that looks at the supply during the run
                       drivers/  debugger, power supply, IO, remote computer, programs
                       can/      one connection per bus: other ECUs, monitor, bus log
                       uds/      requests, response times, fault memory, keys
@@ -81,6 +82,7 @@ messages must be measured on the real bench before narrow limits are used.
 | SCPI driver and DP832 profile | Against a simulated DP832 with the commands of its manual |
 | Telnet, Toellner profile | Against a stand-in with the commands of the reference tools of the bench |
 | Serial relay driver | Against a simulated module |
+| Protection, lost devices, self-test | Against the simulated supply and relay, with cut connections |
 | `scpi-io` | Against a stand-in for a meter and a load. Not with a real device |
 | NI-DAQmx: scaling and PWM | Only against a stand-in for its library |
 | Each platform test | `tools/check_defects.py` of the assets breaks the simulated ECU and looks whether the test finds it |

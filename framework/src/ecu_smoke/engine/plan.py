@@ -203,6 +203,19 @@ class Planner:
                     planned.status, planned.reason = "not set up", reason
         return result
 
+    def self_test(self, bench: BenchConfig) -> PlannedTest | None:
+        """The own steps of the bench, as a test"""
+        if not bench.self_test:
+            return None
+        test = {"id": "BENCH-001", "title": f"The bench {bench.bench} works", "precondition": ""}
+        planned = PlannedTest(TestCase.model_validate(test | {"steps": bench.self_test}))
+        self._fill(planned, self._scope | {"row": {}})
+        reason = _cannot(planned.needs - capabilities(bench), planned.steps, bench)
+        if planned.status != "invalid" and (reason or planned.status != "ready"):
+            # The bench file is wrong: a bench cannot lack what its own test needs.
+            planned.status, planned.reason = "invalid", reason or planned.reason
+        return planned
+
     def _test(self, test: TestCase, level: str) -> list[PlannedTest]:
         rows: list[dict[str, Any]] = [{}]
         whole, _ = self._changed(test)

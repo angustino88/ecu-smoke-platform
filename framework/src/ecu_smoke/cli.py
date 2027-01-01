@@ -80,7 +80,13 @@ def _parser() -> argparse.ArgumentParser:
     new.add_argument("kind", choices=["project", "layer"])
     new.add_argument("folder", type=Path, help="new folder. Its name is the name")
     new.add_argument("--layer", type=Path, action="append", default=[], help="of the new project")
-    add("check", "Asks every device of a bench who it is", "project", "bench", "run")
+    check = add(
+        "check", "Asks every device of a bench who it is", "tests", "project", "bench", "run"
+    )
+    check.add_argument("-o", "--output", type=Path, help="folder for the report of --self-test")
+    check.add_argument(
+        "--self-test", action="store_true", help="also runs the steps `self_test` of the bench file"
+    )
     add("scan", "Lists what is connected to this PC, with the settings for a bench file")
     e2e = add("e2e", "Lists the E2E profiles, or checks the protection of a project with frames")
     e2e.add_argument("-p", "--project", type=Path, help="lists its protected messages")
@@ -144,10 +150,12 @@ def _validate(args) -> int:
     from ecu_smoke.spec.trace import load
     from ecu_smoke.spec.usage import hints
 
-    project, _, tests, _, planned = _load(args)
+    project, bench, tests, _, planner = _files(args)
+    planned = planner.plan(bench, args.level, args.only)
     for hint in hints(tests, project) + unknown_deviations(project, tests.tests, load(project)):
         print(f"{'hint':11} {hint}")
-    invalid = _print_problems(planned)
+    own = planner.self_test(bench) if bench else None
+    invalid = _print_problems([*planned, *([own] if own else [])])
     ready = sum(item.status == "ready" for item in planned)
     print(f"{ready} of {len(planned)} are ready to run, {invalid} are invalid")
     return WRONG_FILES if invalid else 0
@@ -264,6 +272,8 @@ def _finish(bench, tests, build, run):
     counts = ", ".join(f"{number} {verdict}" for verdict, number in result.counts().items())
     if result.problem:
         print(f"Error: {result.problem}")
+    if result.unsafe:
+        print(f"NOT SAFE, look at the bench now: {result.unsafe}")
     print(f"\n{result.verdict.upper()}: {counts} in {result.duration:.1f} s")
     if result.release:
         _print_release(result.release)
@@ -309,7 +319,8 @@ def _wants_release(args, project) -> None:
 
 
 def _code(args, result) -> int:
-    good = result.verdict == "passed" and (not args.release or result.release.met)
+    wanted = getattr(args, "release", False)
+    good = result.verdict == "passed" and (not wanted or result.release.met) and not result.unsafe
     return 0 if good else 1
 
 
@@ -407,7 +418,22 @@ def _check(args) -> int:
     found = Bench.open(args.bench, args.project).check()
     for name, text, works in found:
         print(f"{'ok' if works else 'FAILED':7} {name}: {text}")
-    return 0 if all(works for *_, works in found) else 1
+    if not all(works for *_, works in found):
+        return 1
+    return _self_test(args) if args.self_test else 0
+
+
+def _self_test(args) -> int:
+    from ecu_smoke.bench import Bench
+
+    project, config, tests, build, planner = _files(args)
+    planned = planner.self_test(config)
+    if not planned:
+        raise SmokeError(f"bench {config.bench} has no `self_test`")
+    if _print_problems([planned]):
+        return WRONG_FILES
+    bench = Bench(config, project, _output(args, project))
+    return _code(args, _finish(bench, tests, build, lambda runner: runner.self_test(planned)))
 
 
 def _scan(args) -> int:

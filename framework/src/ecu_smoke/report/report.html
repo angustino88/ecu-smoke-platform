@@ -42,7 +42,7 @@
 <span class="soft num">{% if t.duration %}{{ t.duration|duration }}{% endif %}</span></summary>
 <div class="body">
 {% if t.reason %}<p class="reason {{ t.verdict|replace(' ', '') }}">{{ t.reason }}</p>{% endif %}
-{% for w in t.warnings %}<p class="reason error">Clean up: {{ w }}</p>{% endfor %}
+{% for w in t.warnings %}<p class="reason error">Bench: {{ w }}</p>{% endfor %}
 {% if t.adjusted or t.references or t.owner or t.asil %}<p class="soft">
 {% if t.references %}Checks {% for r in t.references %}{% set place = r|link(run.links) %}{% if place %}<a href="{{ place }}">{{ r }}</a>{% else %}{{ r }}{% endif %}{% if not loop.last %}; {% endif %}{% endfor %}. {% endif %}
 {% if t.asil %}{{ 'QM' if t.asil == 'QM' else 'ASIL ' ~ t.asil }}. {% endif %}
@@ -57,6 +57,7 @@
 {% block body %}
 <main>
 <header>{{ verdict(run.verdict) }}<h1>{{ run.project }}{% if run.build.sw_version %} {{ run.build.sw_version }}{% endif %}</h1></header>
+{% if run.unsafe %}<p class="reason failed"><strong>Not safe.</strong> Look at the bench: {{ run.unsafe }}</p>{% endif %}
 {% if run.problem %}<p class="reason error">{{ run.problem }}</p>{% endif %}
 <dl class="card facts">
 <div><dt>Started</dt><dd>{{ started }}</dd></div>
@@ -139,6 +140,15 @@
 <td class="r num">{{ mine|selectattr('verdict', 'in', ['failed', 'error'])|list|length }}</td></tr>
 {% endfor %}
 </table></div>
+{% endif %}
+
+{% if run.supply %}
+<h2>Supply during the run</h2>
+<div class="card" style="padding:2px 14px 10px">
+{% for m in run.supply %}<h3>{{ m.name[0]|upper }}{{ m.name[1:] }}: {{ '%.3g'|format(m.value) }} {{ m.unit }}{% if m.high is not none %}, switched off above {{ m.high }} {{ m.unit }}{% endif %}</h3>
+{% if m is curve %}{{ m|curve }}{% endif %}
+{% endfor %}
+</div>
 {% endif %}
 
 {% if run.equipment %}

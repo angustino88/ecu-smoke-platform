@@ -5,6 +5,7 @@ import threading
 import time
 from collections import defaultdict, deque
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,8 @@ from ecu_smoke.can.database import Database, decode
 from ecu_smoke.can.restbus import Restbus
 from ecu_smoke.errors import BenchError, CheckFailed
 from ecu_smoke.spec.models import BenchBus
+
+KEPT = 2000  # frames of each message
 
 
 @dataclass(frozen=True)
@@ -38,7 +41,7 @@ class _Monitor(can.Listener):
     def __init__(self) -> None:
         self.changed = threading.Condition()
         self.trace: deque[TraceLine] = deque(maxlen=500)
-        self.frames: dict[int, deque[Frame]] = defaultdict(lambda: deque(maxlen=2000))
+        self.frames: dict[int, deque[Frame]] = defaultdict(lambda: deque(maxlen=KEPT))
         self.counted: list[can.Message] | None = None  # while somebody measures the load
         self.errors: deque[float] = deque(maxlen=100_000)  # when an error frame was seen
 
@@ -181,6 +184,13 @@ class CanChannel:
         can_id = self._definition(message).frame_id
         with self._monitor.changed:
             return [f for f in self._monitor.frames[can_id] if f.seen >= since]
+
+    def longest_pause(self, message: str, since: float) -> float:
+        """In s, also the one before the first frame and that after the last one"""
+        seen = [frame.seen for frame in self.frames(message, since)]
+        # Of a long time, only the last frames are there.
+        start = [since] if len(seen) < KEPT else []
+        return max(b - a for a, b in pairwise([*start, *seen, max(time.monotonic(), since)]))
 
     def wait_for_frame(self, message: str, since: float, timeout: float) -> Frame | None:
         can_id = self._definition(message).frame_id

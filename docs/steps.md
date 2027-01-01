@@ -41,6 +41,16 @@ Waits for a message of the ECU, or for a value of its signal
 | `holds` | such as `500ms` |  |  |
 | `since` | `now`, `power_on` |  |  |
 
+## `can.gap`
+
+Checks the longest pause of a message since the first step of the test, also while other steps were running. So it finds an ECU that has started again for a moment.
+
+| Field | Value | Needed | Notes |
+|---|---|---|---|
+| `bus` | string |  | Name of the bus. Empty: the first one |
+| `message` | string | yes |  |
+| `max` | such as `500ms` | yes | Longer than the cycle time and shorter than a start |
+
 ## `can.load`
 
 Measures how busy the bus is: with every stuff bit, and with the messages of this PC
@@ -265,6 +275,17 @@ Switches rails on with the voltage and the limits of the bench file
 | Field | Value | Needed | Notes |
 |---|---|---|---|
 | `rails` | list |  |  |
+| `off_time` | such as `500ms` |  | Since `power.off`, at least. An ECU keeps its RAM for a moment |
+
+## `power.profile`
+
+Changes the voltage of a rail along several points, such as the start of an engine. Between two points it follows a line. Two points at the same time are a jump. A bench supply needs some 10 ms for each value, so shorter pulses need a generator. The end of the test sets it back.
+
+| Field | Value | Needed | Notes |
+|---|---|---|---|
+| `rail` | string | yes |  |
+| `points` | such as `[['0s', 13.5], ['100ms', 6.5], ['1s', 6.5], ['1.5s', 13.5]]` | yes | Time since the start, and V within the limits of the bench file |
+| `max_delay` | such as `500ms` |  | How late a point may come. More is an error of the bench |
 
 ## `power.ramp`
 

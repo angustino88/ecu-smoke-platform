@@ -327,6 +327,31 @@ class CanCycle(_Receives):
         )
 
 
+@step("can.gap")
+class CanGap(_Receives):
+    """Checks the longest pause of a message since the first step of the test, also while other
+    steps were running. So it finds an ECU that has started again for a moment."""
+
+    max: Duration = Field(description="Longer than the cycle time and shorter than a start")
+
+    def run(self, ctx: Context):
+        longest = self.channel(ctx).longest_pause(self.message, ctx.begun_at) * 1000
+        ctx.measure(f"{self.message}: longest pause", longest, "ms", high=self.max * 1000)
+        if longest > self.max * 1000:
+            raise CheckFailed(
+                f"{self.message} was missing for {longest:.0f} ms, at most "
+                f"{self.max * 1000:.0f} ms are allowed"
+            )
+        return f"at most {longest:.0f} ms without it"
+
+    @classmethod
+    def text(cls, a):
+        return (
+            f"Look back at {a['message']} since the first step",
+            f"Never missing for longer than {a['max']}",
+        )
+
+
 @step("can.protection")
 class CanProtection(_Receives):
     """Checks the end-to-end protection of a message: checksum, counter, data ID and length"""

@@ -107,7 +107,11 @@ def run(folder: Folder) -> dict[str, Any]:
     runner = Runner(bench, planner.tests, build, folder.cancel, folder.event, folder.ask)
     result = runner.run_pipeline(stages)
     write(result, folder.path)
-    return result.as_dict() | {"reason": result.problem or _first_reason(result)}
+    return result.as_dict() | {
+        "reason": result.unsafe or result.problem or _first_reason(result),
+        # Somebody has to look at the bench before the next run.
+        "unsafe": bool(result.unsafe or bench.tripped),
+    }
 
 
 def _first_reason(result) -> str:

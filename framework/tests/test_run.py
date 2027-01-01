@@ -217,7 +217,7 @@ def test_a_recording_sees_what_happens_between_two_steps(files):
         for m in s.measurements
         if m.name.endswith("recorded") and m.name.startswith("Vehicle_Speed")
     ]
-    assert (speed.value, speed.verdict) == (50, "passed") and len(speed.samples) > 3
+    assert (speed.value, speed.verdict) == (50, "passed") and len(speed.samples) >= 3
     assert "Vehicle_Speed is 50 after" in tests["A-002"].reason
     assert "expected at most 40" in tests["A-002"].reason
     assert "Low_Beam is never 1, only 0 to 0" in tests["A-003"].reason

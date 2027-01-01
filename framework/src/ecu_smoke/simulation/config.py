@@ -131,7 +131,7 @@ type Defect = Literal[
     "weak-at-low-voltage", "hangs-after-slow-drop", "floods-bus", "sends-unknown", "high-load",
     "clips-signals", "mixes-up-states", "no-fault-state",
     "stuck-input", "dead-output", "wrong-adc", "wrong-pwm-frequency", "wrong-pwm-input",
-    "peripheral-errors", "error-frames",
+    "peripheral-errors", "error-frames", "overload",
 ]  # fmt: skip
 """What can be broken on purpose, to see whether the tests find it"""
 

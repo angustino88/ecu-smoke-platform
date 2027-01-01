@@ -111,6 +111,7 @@ class Runner:
         self.build = bench.project.build | (build or {})
         self._listener = listener or (lambda kind, data: None)
         self._lines: list[str] = []
+        self._lost = ""  # a device without which the run cannot go on
         self.ctx = Context(bench, self.build, cancel, self._lines.append, ask)
         # Before the run, so that a wrong file is found before the ECU gets power
         self._requirements = trace.load(bench.project)
@@ -136,6 +137,12 @@ class Runner:
         with _run_log(self.bench), self._connected() as result:
             self._tests(planned, result)
         return self._judge(result)
+
+    def self_test(self, planned: PlannedTest) -> RunResult:
+        """Of the bench. It says nothing about the software, so nothing about a release either."""
+        with _run_log(self.bench), self._connected() as result:
+            self._tests([planned], result)
+        return result
 
     def run_pipeline(self, stages: Iterable[PlannedStage]) -> RunResult:
         with _run_log(self.bench), self._connected() as result:
@@ -202,6 +209,14 @@ class Runner:
             yield result
         finally:
             self.bench.close()
+        result.unsafe = "; ".join(self.bench.unsafe)
+        # A run that had to stop is never passed, also if it was between two tests.
+        stopped = self.bench.tripped or self._lost
+        found = {s.verdict for s in result.stages} | {t.verdict for t in result.tests}
+        if stopped and not found & {"failed", "error"}:
+            result.problem = result.problem or stopped
+        if self.bench.supervision:
+            result.supply = self.bench.supervision.measurements()
         result.duration = round(time.monotonic() - start, 3)
 
     def _stage(self, planned: PlannedStage, stage: StageResult, result: RunResult) -> None:
@@ -220,10 +235,13 @@ class Runner:
                         self._start = begin
                     else:
                         self._steps([step], stage, "steps", 0)
+                if error := self.bench.protected():
+                    raise error  # also after the last step
             except Exception as error:
+                error = self.bench.protected() or error
                 stage.verdict, stage.reason = _verdict(error), _reason(error)
             stage.warnings += self.ctx.clean_up() + self._end_session()
-            if stage.verdict in ("passed", "canceled"):
+            if stage.verdict in ("passed", "canceled") or self.bench.tripped:
                 break
         stage.duration = round(time.monotonic() - begin, 3)
 
@@ -251,7 +269,7 @@ class Runner:
     def _tests(
         self, planned: Iterable[PlannedTest], result: RunResult, stage: str = ""
     ) -> list[TestResult]:
-        stop, stop_verdict = result.problem, "not run"
+        stop, stop_verdict = result.problem or self.bench.tripped or self._lost, "not run"
         tests = []
         for item in planned:
             test = TestResult(
@@ -272,6 +290,8 @@ class Runner:
                 self._test(item, test)
                 if test.verdict == "canceled":
                     stop, stop_verdict = test.reason, "canceled"
+                elif self.bench.tripped or self._lost:
+                    stop = self.bench.tripped or self._lost
                 elif test.component in self.tests.gates and test.verdict in ("failed", "error"):
                     stop = f"{item.key} has {test.verdict}, so the rest was not started"
             self._emit("test_finished", _short(test))
@@ -285,14 +305,19 @@ class Runner:
         test.verdict = "passed"
         for phase in ("setup", "steps", "teardown"):
             if phase == "teardown":
-                if test.verdict == "canceled":
+                if test.verdict == "canceled" or self.bench.tripped:
                     continue
                 self.ctx.start_teardown()
             elif test.verdict != "passed":
                 continue
+            if phase == "steps":
+                self.ctx.begun_at = time.monotonic()
             try:
                 self._steps(getattr(item, phase), test, phase, 0)
+                if error := self.bench.protected():
+                    raise error  # also after the last step
             except Exception as error:
+                error = self.bench.protected() or error
                 verdict, reason = _verdict(error), _reason(error)
                 if test.verdict == "passed" and verdict != "canceled":
                     test.evidence = self.bench.snapshot()
@@ -304,6 +329,12 @@ class Runner:
                     test.warnings.append(f"teardown: {reason}")
         test.warnings += self.ctx.clean_up()
         test.warnings += self._end_session()
+        if self.bench.tripped and test.verdict == "passed":
+            test.verdict, test.reason = "failed", self.bench.tripped
+        blind = self.bench.supervision and self.bench.supervision.blind
+        if (test.verdict == "error" or blind) and not self.bench.tripped:
+            notes, self._lost = self.bench.recover()
+            test.warnings += notes
         test.duration = round(time.monotonic() - self._start, 3)
 
     def _end_session(self) -> list[str]:
