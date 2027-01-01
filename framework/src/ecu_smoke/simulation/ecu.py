@@ -9,6 +9,7 @@ import isotp
 
 from ecu_smoke.can.database import Database, decode
 from ecu_smoke.can.protection import Error
+from ecu_smoke.errors import BenchError
 from ecu_smoke.simulation.config import EcuConfig, Received
 from ecu_smoke.simulation.diagnostics import UdsServer
 from ecu_smoke.simulation.memory import FaultMemory
@@ -43,6 +44,8 @@ class SimulatedEcu:
         self.voltage = 0.0
         self.shorted = False
         self.wake_line = False
+        self.levels: dict[str, float] = {}  # V, or 0 and 1, or the duty cycle
+        self.frequencies: dict[str, float] = {}
         self.running = False
         self.asleep = False
         self.sending = True
@@ -145,12 +148,46 @@ class SimulatedEcu:
             return
         for name, item in self._inputs.values():
             self._supervise(name, item, now, elapsed)
+        self._read_pins()
         self._monitor(elapsed)
         self._bus_off(now)
         if now >= self._bus_off_until:
             self._send(now)
         self.server.tick()
         self._diagnostics()
+
+    # ---- Pins
+
+    def _read_pins(self) -> None:
+        for name, pin in self.config.pins.items():
+            if pin.input is None:
+                continue
+            level = self.levels.get(name, 0.0)
+            if pin.frequency_input:
+                wrong = self.broken("wrong-pwm-input")
+                frequency = self.frequencies.get(name, 0.0)
+                self.variables[pin.frequency_input] = frequency / (2 if wrong else 1)
+            elif pin.factor != 1 and self.broken("wrong-adc"):
+                level *= 0.9  # a wrong reference voltage
+            elif pin.factor == 1 and self.broken("stuck-input"):
+                continue
+            self.variables[pin.input] = level * pin.factor
+
+    def level(self, name: str) -> float:
+        """What the bench measures at an output"""
+        pin = self.config.pins.get(name)
+        if pin is None or pin.output is None:
+            raise BenchError(f"the simulated ECU has no output {name}")
+        if not self.running or self.broken("dead-output"):
+            return 0.0
+        return self.variables[pin.output] / pin.factor
+
+    def pwm(self, name: str) -> tuple[float, float]:
+        duty = self.level(name)
+        if not 0 < duty < 100:
+            return 0.0, 0.0
+        frequency = self.config.pins[name].frequency
+        return frequency / (2 if self.broken("wrong-pwm-frequency") else 1), duty
 
     # ---- Communication
 
@@ -254,6 +291,8 @@ class SimulatedEcu:
                 self._transmit(definition.frame_id, data, definition.is_fd)
             if self.broken("sends-unknown"):
                 self._transmit(0x6F0, b"\x00")
+            if self.broken("error-frames"):
+                self._bus.send(can.Message(is_error_frame=True))
 
     def _transmit(self, can_id: int, data: bytes, fd: bool = False) -> None:
         self._bus.send(
@@ -286,6 +325,8 @@ class SimulatedEcu:
                 self.variables[monitor.reaction] = self.memory.events[monitor.dtc].status & 1
         if self.broken("high-load"):
             self.variables["Cpu_Load"] = 97
+        if self.broken("peripheral-errors"):
+            self.variables["Spi_Errors"] = self.variables.get("Spi_Errors", 0) + 1
         if self.broken("resets"):
             self.variables["Reset_Counter"] = self.variables.get("Reset_Counter", 0) + 1
 

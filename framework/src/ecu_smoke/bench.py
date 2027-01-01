@@ -235,7 +235,9 @@ class Bench:
         for line in trace:
             line["name"] = line["name"] or names.get(line["id"], "")
         trace.sort(key=lambda line: line["time"])
-        return {"supply": supply, "trace": trace[-frames:]}
+        found = {"supply": supply, "trace": trace[-frames:]}
+        errors = {name: bus.errors_before(moment) for name, bus in self.buses.items()}
+        return found | ({"errors": errors} if any(errors.values()) else {})
 
     def reconnect_debugger(self) -> None:
         """After a power cycle, if the bench has a debugger"""

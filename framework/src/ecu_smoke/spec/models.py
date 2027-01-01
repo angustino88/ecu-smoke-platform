@@ -463,6 +463,17 @@ class BenchBus(Model):
     data_bitrate: int | None = None
     options: dict[str, Any] = Field({}, description="More options of the interface: app_name")
 
+    @property
+    def switches_rate(self) -> bool:
+        """Whether frames of CAN FD send their data with the faster bit rate"""
+        return self.fd and self.data_bitrate is not None
+
+    @model_validator(mode="after")
+    def _fast(self) -> BenchBus:
+        if self.data_bitrate is not None and not self.fd:
+            raise ValueError("data_bitrate needs fd: true")
+        return self
+
 
 class Rail(Model):
     device: str

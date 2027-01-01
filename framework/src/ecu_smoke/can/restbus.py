@@ -29,8 +29,9 @@ class _Entry:
 class Restbus:
     """One thread sends everything. Other threads only change what it sends next."""
 
-    def __init__(self, database: Database, bus: can.BusABC) -> None:
+    def __init__(self, database: Database, bus: can.BusABC, switches_rate: bool = False) -> None:
         self.bus = bus  # replaced after a restart of the channel
+        self._switches_rate = switches_rate
         self.send_errors = 0
         self.problem = ""  # why it had to stop
         self._database = database
@@ -133,6 +134,7 @@ class Restbus:
             arbitration_id=entry.message.frame_id,
             is_extended_id=entry.message.is_extended_frame,
             is_fd=entry.message.is_fd,
+            bitrate_switch=entry.message.is_fd and self._switches_rate,
             data=data,
         )
 

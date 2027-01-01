@@ -64,6 +64,7 @@ class UdsClient:
             params={
                 "tx_padding": self.config.padding,
                 "can_fd": fd,
+                "bitrate_switch": self._channel.config.switches_rate,
                 "tx_data_length": 64 if fd else 8,
                 "tx_data_min_length": 8 if self.config.padding is not None else None,
             },

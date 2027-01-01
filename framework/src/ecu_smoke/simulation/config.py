@@ -6,7 +6,7 @@ value in one of the two makes a test fail, as with a real ECU.
 
 from typing import Any, Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from ecu_smoke.spec.models import Model, OwnProfile, ProjectBus
 from ecu_smoke.spec.types import CanId, Did, Dtc, Duration, HexBytes
@@ -34,6 +34,23 @@ class Received(Model):
 class Sent(Model):
     signal: str
     variable: str
+
+
+class Pin(Model):
+    """A pin of the ECU, with the name of its line in the bench file. Either the ECU reads it into
+    `input`, or it follows the variable `output`."""
+
+    input: str | None = None
+    output: str | None = None
+    factor: float = Field(1.0, description="Of an analog pin: variable = V * factor")
+    frequency: float = Field(0.0, description="Hz, of an output whose variable is its duty cycle")
+    frequency_input: str | None = Field(None, description="Variable with the measured frequency")
+
+    @model_validator(mode="after")
+    def _one(self) -> Pin:
+        if (self.input is None) == (self.output is None):
+            raise ValueError("needs either input or output")
+        return self
 
 
 class Identifier(Model):
@@ -97,6 +114,7 @@ class EcuConfig(Model):
     variables: dict[str, float] = {}
     received: dict[str, Received] = {}
     sent: dict[str, list[Sent]] = {}
+    pins: dict[str, Pin] = {}
     identifiers: dict[Did, Identifier] = {}
     monitors: list[Monitor] = []
     routines: dict[Did, Routine] = {}
@@ -112,6 +130,8 @@ type Defect = Literal[
     "resets", "stuck-output", "wrong-identifier-length", "no-lock-time", "ignores-invalid",
     "weak-at-low-voltage", "hangs-after-slow-drop", "floods-bus", "sends-unknown", "high-load",
     "clips-signals", "mixes-up-states", "no-fault-state",
+    "stuck-input", "dead-output", "wrong-adc", "wrong-pwm-frequency", "wrong-pwm-input",
+    "peripheral-errors", "error-frames",
 ]  # fmt: skip
 """What can be broken on purpose, to see whether the tests find it"""
 

@@ -27,6 +27,7 @@
 {% for s in e.supply %}<tr><td>{{ s.rail }}</td>{% if s.problem %}<td colspan="3">{{ s.problem }}</td>{% else %}
 <td class="r num">{{ '%.2f'|format(s.voltage) }} V</td><td class="r num">{{ '%.3f'|format(s.current) }} A</td><td></td>{% endif %}</tr>{% endfor %}
 </table></div>{% endif %}
+{% if e.errors %}<p>Error frames in the 10 s before the failure: {% for bus, number in e.errors.items() %}{{ bus }} {{ number }}{% if not loop.last %}, {% endif %}{% endfor %}. Check the bit rate, the cable and the resistors of the bus too.</p>{% endif %}
 {% if e.trace %}<h3>Last frames on the bus before the failure</h3><div class="scroll"><table class="trace">
 <tr><th class="r">Time</th><th>Direction</th><th>ID</th><th>Message</th><th>Data</th><th>Signals</th></tr>
 {% for f in e.trace %}<tr{% if f.direction == 'from ECU' %} class="ecu"{% endif %}><td class="r num">{{ '%.1f'|format(f.time * 1000) }} ms</td><td>{{ f.direction }}</td>

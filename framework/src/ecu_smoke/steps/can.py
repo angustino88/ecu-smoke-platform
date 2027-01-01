@@ -175,9 +175,18 @@ class CanSend(_Bus):
     id: CanId
     data: HexBytes
     extended: bool = False
+    fd: bool | None = Field(None, description="Empty: as the bus. false: a classic frame")
+
+    def missing(self, bench):
+        bus = bench.buses.get(self.bus or "") or next(iter(bench.buses.values()), None)
+        return f"{self.bus or 'the bus'} has no CAN FD" if self.fd and bus and not bus.fd else ""
+
+    def check(self, project, databases):
+        if len(self.data) > 8 and self.fd is False:
+            raise SpecError("a classic frame has at most 8 bytes")
 
     def run(self, ctx: Context):
-        self.channel(ctx).send(self.id, self.data, self.extended)
+        self.channel(ctx).send(self.id, self.data, self.extended, self.fd)
 
     @classmethod
     def text(cls, a):
@@ -376,6 +385,31 @@ class CanLoad(_Bus):
     @classmethod
     def text(cls, a):
         return f"Measure the bus load for {a.get('time', '2s')}", f"At most {a['max']} %"
+
+
+@step("can.errors")
+class CanErrors(_Bus):
+    """Counts the error frames on the bus. They come from a wrong bit rate or sample point, a bad
+    cable or a missing resistor, and the messages can look right all the same."""
+
+    time: Duration = Field("2s", validate_default=True)
+    max: int = Field(0, ge=0, description="So many are allowed")
+    slow = True
+
+    def run(self, ctx: Context):
+        channel, start = self.channel(ctx), time.monotonic()
+        ctx.sleep(self.time)
+        found = channel.errors(start)
+        ctx.measure(f"{channel.name}: error frames", found, high=self.max)
+        if found > self.max:
+            raise CheckFailed(f"{found} error frames. Expected at most {self.max}")
+        return f"{found} error frames"
+
+    @classmethod
+    def text(cls, a):
+        most = a.get("max", 0)
+        expected = f"At most {most} error frames" if most else "No error frame"
+        return f"Watch the bus for {a.get('time', '2s')}", expected
 
 
 @step("can.unknown")
