@@ -4,4 +4,4 @@ from ecu_smoke.bench import Bench
 from ecu_smoke.errors import BenchError, CheckFailed, NotSetUp, SmokeError, SpecError
 
 __all__ = ["Bench", "BenchError", "CheckFailed", "NotSetUp", "SmokeError", "SpecError"]
-__version__ = "0.3.0"
+__version__ = "0.4.0"

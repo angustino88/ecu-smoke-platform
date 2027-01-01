@@ -1,6 +1,6 @@
 [project]
 name = "ecu-smoke-server"
-version = "0.3.0"
+version = "0.4.0"
 description = "Server of the ECU smoke test platform: API and background jobs"
 requires-python = ">=3.14"
 dependencies = [

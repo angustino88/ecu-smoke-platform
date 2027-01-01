@@ -2,6 +2,7 @@
 
 import logging
 import platform
+import subprocess
 import threading
 import time
 import traceback
@@ -9,14 +10,17 @@ from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
 from typing import Any
 
 import ecu_smoke
 from ecu_smoke.bench import Bench
 from ecu_smoke.engine.context import Context
-from ecu_smoke.engine.plan import PlannedStage, PlannedStep, PlannedTest, validate
+from ecu_smoke.engine.plan import PlannedStage, PlannedStep, PlannedTest, Planner, validate
+from ecu_smoke.engine.release import add_requirements, equipment, evaluate
 from ecu_smoke.engine.results import RunResult, StageResult, StepResult, TestResult
 from ecu_smoke.errors import BenchError, Canceled, CheckFailed, SmokeError
+from ecu_smoke.spec import trace
 from ecu_smoke.spec.files import TestSet
 from ecu_smoke.spec.variables import resolve
 from ecu_smoke.steps import steps as all_steps
@@ -42,6 +46,17 @@ def environment() -> dict[str, str]:
         except PackageNotFoundError:
             continue
     return found
+
+
+def revision(folder: Path) -> str:
+    """Commit of the test files, and whether somebody has changed them since. Empty: not in Git"""
+    command = ["git", "-C", str(folder), "describe", "--always", "--abbrev=12", "--dirty"]
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=10)
+    except OSError, subprocess.TimeoutExpired:
+        return ""
+    commit, changed = done.stdout.strip(), "-dirty"
+    return commit.replace(changed, ", with changes that are not in Git")
 
 
 @contextmanager
@@ -97,6 +112,12 @@ class Runner:
         self._listener = listener or (lambda kind, data: None)
         self._lines: list[str] = []
         self.ctx = Context(bench, self.build, cancel, self._lines.append, ask)
+        # Before the run, so that a wrong file is found before the ECU gets power
+        self._requirements = trace.load(bench.project)
+        planner = Planner(tests, bench.project, build, bench.databases)
+        release = bench.project.release
+        self._everything = planner.plan(bench.config) if self._requirements else []
+        self._expected = planner.plan(bench.config, release.level) if release else []
 
     def _emit(self, kind: str, data: dict[str, Any]) -> None:
         place = " ".join(filter(None, [data.get("stage"), data.get("test")]))
@@ -114,7 +135,7 @@ class Runner:
     def run(self, planned: Iterable[PlannedTest]) -> RunResult:
         with _run_log(self.bench), self._connected() as result:
             self._tests(planned, result)
-        return result
+        return self._judge(result)
 
     def run_pipeline(self, stages: Iterable[PlannedStage]) -> RunResult:
         with _run_log(self.bench), self._connected() as result:
@@ -138,6 +159,15 @@ class Runner:
                     canceled = stage.verdict == "canceled"
                     good = good and stage.verdict == "passed"
                 self._emit("stage_finished", _short(stage))
+        return self._judge(result)
+
+    def _judge(self, result: RunResult) -> RunResult:
+        """What the run means for the requirements and for a release"""
+        project = self.bench.project
+        if self._requirements:
+            add_requirements(result, project, self._requirements, self._everything)
+        if project.release:
+            result.release = evaluate(result, project.release, self._expected)
         return result
 
     @contextmanager
@@ -157,7 +187,10 @@ class Runner:
                 for x in self.tests.layers
             ],
             links=self.bench.project.reference_links,
+            equipment=equipment(self.bench.config, datetime.now(UTC).date()),
         )
+        if commit := revision(self.bench.project.folder):
+            result.environment["test files"] = commit
         start = time.monotonic()
         try:
             try:
@@ -225,6 +258,7 @@ class Runner:
                 item.test.id, item.row, item.test.title, item.test.component, item.test.level, stage
             )
             test.references, test.tags = item.test.references, item.test.tags
+            test.status, test.methods = item.test.status, list(item.test.methods)
             test.owner, test.layer, test.adjusted = item.test.owner, item.layer, item.adjusted
             tests.append(test)
             result.tests.append(test)

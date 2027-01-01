@@ -21,7 +21,9 @@ def _case(suite: ET.Element, result: TestResult | StageResult, group: str, name:
     if isinstance(result, TestResult):
         pairs = [("requirement", r) for r in result.references]
         pairs += [("tag", t) for t in result.tags]
-        pairs += [("owner", result.owner)] if result.owner else []
+        pairs += [("method", m) for m in result.methods]
+        for name in ("asil", "status", "owner"):
+            pairs += [(name, getattr(result, name))] if getattr(result, name) else []
         pairs += [("layer", result.layer)] if result.layer else []
         pairs += [("adjusted", text) for text in result.adjusted]
         pairs += [

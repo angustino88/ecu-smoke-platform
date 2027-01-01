@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -31,6 +32,14 @@ class Model(BaseModel):
 
 # ---- Tests
 
+type Method = Literal["requirements", "interface", "fault-injection", "resource-usage"]
+"""What kind of test it is, in the words of ISO 26262-6"""
+type Design = Literal[
+    "requirements-analysis", "equivalence-classes", "boundary-values", "error-guessing",
+    "functional-dependencies", "operational-use-cases",
+]  # fmt: skip
+"""How somebody has found the values and the steps of the test"""
+
 
 class TestCase(Model):
     __test__ = False  # not a test of pytest
@@ -42,6 +51,11 @@ class TestCase(Model):
     objective: str = Field("", description="Why this test exists, for the test specification")
     precondition: str = "The ECU is powered and communicates."
     references: list[str] = Field([], description="Requirements or rules that it checks")
+    methods: list[Method] = Field([], description="What kind of test it is")
+    design: list[Design] = Field([], description="How its values and steps were found")
+    status: Literal["draft", "approved"] = Field(
+        "draft", description="approved: a second person has reviewed this test in Git"
+    )
     owner: str = Field("", description="Person or team that keeps this test up to date")
     tags: list[Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]*$")]] = Field(
         [], description="To choose tests: `tag:lamp`"
@@ -321,6 +335,43 @@ class Adjustment(Model):
     teardown: Steps = Field([], description="More steps after those of the test")
 
 
+class RequirementSource(Model):
+    """An export of the requirements as CSV. The tool that it comes from stays the master."""
+
+    file: str = Field(description="CSV file, separated by comma, semicolon or tab")
+    ids: str = Field(
+        description="How its IDs look. A reference that fits and is not in the file is a mistake",
+        examples=["SWR-*"],
+    )
+    columns: dict[Literal["id", "title", "asil"], str] = Field(
+        {}, description="Names of the columns. Empty: ID, Title and ASIL"
+    )
+    only: dict[str, list[str]] = Field(
+        {}, description="Column and the values that count: `Verified by: [Smoke test]`"
+    )
+
+
+class Deviation(Model):
+    """An open point that somebody has accepted. The verdict of the test does not change."""
+
+    reason: Reason
+    approved_by: Annotated[str, Field(min_length=2)]
+    until: date | None = Field(None, description="Last day on which it counts")
+
+
+class Release(Model):
+    """What a run has to show before a person releases the build, see docs/release.md."""
+
+    level: Literal["smoke", "full"] = Field("full", description="Tests that all need a result")
+    requirements: bool = Field(False, description="Every requirement of the files has passed")
+    approved: bool = Field(False, description="Every test that counts is approved")
+    calibrated: bool = Field(False, description="All equipment of the bench is calibrated")
+    simulation: bool = Field(False, description="A run on the simulated ECU counts too")
+    deviations: dict[str, Deviation] = Field(
+        {}, description="Test, row of a test, or requirement, and why it may stay open"
+    )
+
+
 class Project(Model):
     """project.yaml. A layer can have the same content, without the names, in its defaults.yaml."""
 
@@ -355,6 +406,10 @@ class Project(Model):
     reference_links: dict[str, Url] = Field(
         {}, description="Where a reference is: `CB-*: https://alm.example.com/cb/issue/*`"
     )
+    requirements: dict[str, RequirementSource] = Field(
+        {}, description="Exports from codebeamer, DOORS or Excel, to see what has no test"
+    )
+    release: Release | None = Field(None, description="When a build can be released")
     folder: Path = Field(Path("."), exclude=True)
     stack: list[Layer] = Field([], exclude=True, repr=False)
     own: dict[str, Any] = Field({}, exclude=True, repr=False)  # without the layers
@@ -424,6 +479,17 @@ class Rail(Model):
         return self
 
 
+class Equipment(Model):
+    """A measuring device of the bench, for the report and for an audit"""
+
+    about: str = Field("", description="Product and what it measures")
+    serial: str = ""
+    certificate: str = Field("", description="Number of the calibration certificate")
+    calibrated_until: date | None = Field(
+        None, description="Last valid day. Empty: it needs no calibration"
+    )
+
+
 class BenchConfig(Model):
     bench: str
     title: str = ""
@@ -431,6 +497,7 @@ class BenchConfig(Model):
     buses: dict[str, BenchBus] = {}
     devices: dict[str, dict[str, Any]] = {}
     rails: dict[str, Rail] = {}
+    equipment: dict[str, Equipment] = Field({}, description="Measuring devices, with calibration")
     folder: Path = Field(Path("."), exclude=True)
 
     @model_validator(mode="after")

@@ -1,5 +1,6 @@
 """Test report as one HTML file: no other file, no script, readable for years."""
 
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
@@ -47,5 +48,7 @@ def render(result: RunResult) -> str:
         total=len(result.tests),
         verdicts=[v for v in VERDICTS if v in counts],
         wrong=[t for t in everything if t.verdict in ("failed", "error")],
+        deviating=[t for t in result.tests if t.verdict == "skipped" or t.adjusted],
+        covered=Counter(r["state"] for r in result.requirements),
         components=[(c, result.components.get(c, c), result.counts(c)) for c in components],
     )
