@@ -65,7 +65,15 @@ write its name into `profile`. What a profile can have besides the commands:
 
 `toellner-toe8952.yaml` uses all of them. An address `telnet://host:port` is for devices that expect a Telnet client.
 
+## A measuring device, a load or a generator
+
+If it understands SCPI commands, the driver `scpi-io` needs only its commands in the bench file, see
+[peripherals.md](peripherals.md).
+
 ## Another device
+
+An `IoDevice` can have `set_pwm`, `get_pwm` and `unit` besides `set` and `get`. If its lines have a `type` such as
+`digital-output`, a line of the wrong type is found before the run.
 
 Inherit from `IoDevice`, `PowerSupply`, `Debugger` or `RemoteHost` in `ecu_smoke.drivers.base`, register it with
 `@driver("name")`, and name the module in the entry points `ecu_smoke.drivers`. All steps of its kind work

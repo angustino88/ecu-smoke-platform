@@ -33,7 +33,7 @@ def _test(name, verdict="passed", reason="", row="", value=100.0):
 def do_run(tester, pipeline, database):
     """Starts the pipeline and ends it with these tests, as an agent does it"""
 
-    def work(*tests, build=None, **options):
+    def work(*tests, build=None, release=None, **options):
         body = {"pipeline_id": pipeline, "build_id": build} | options
         run_id = tester.call("POST", "/runs", **body)["id"]
         with database() as s:
@@ -43,7 +43,7 @@ def do_run(tester, pipeline, database):
             wrong = any(v != "passed" for v in verdicts)
             counts = {v: verdicts.count(v) for v in set(verdicts)}
             outcome = {"verdict": "failed" if wrong else "passed", "counts": counts}
-            runs.finish(s, found, outcome | {"tests": list(tests)})
+            runs.finish(s, found, outcome | {"tests": list(tests), "release": release})
         return run_id
 
     return work
@@ -162,9 +162,40 @@ def test_coverage_of_requirements(tester, do_run):
         ("CB-1", "https://alm.example.com/1"),  # said by the customer layer
         ("REQ-1", ""),
         ("REQ-2", ""),
+        ("SWR-1", ""),  # the other two are in the file of the project
+        ("SWR-2", ""),
     ]
     assert found["references"][1]["tests"][0]["verdict"] == "failed"  # the worst of its rows
-    assert found["without"] == []
+    assert found["without"] == [] and found["problem"] == ""
+
+
+def test_requirements_without_a_test_and_references_of_one_row(tester, do_run):
+    content = {"title": "t", "references": ["SWR-1", "SWR-9"], "for_each": "lamps"}
+    content |= {"steps": [{"wait": "1ms"}]}
+    own = {"lists": {"lamps": [{"name": "left"}, {"name": "right"}]}}
+    tester.call("PUT", "/projects/demo/tests/X-001", content=content)
+    own["references"] = {"X-001[right]": ["SWR-1", "SWR-9", "SWR-2"]}
+    tester.call("PUT", "/projects/demo/data", content=own)
+    do_run(_test("X-001", "failed", "x", row="left"), _test("X-001", row="right"))
+    found = {r["name"]: r for r in tester.get("/projects/demo/coverage")["references"]}
+    first, second = found["SWR-1"], found["SWR-2"]
+    assert (first["title"], first["asil"], first["unknown"]) == ("The lamp is on", "B", False)
+    assert [(t["row"], t["verdict"]) for t in first["tests"]] == [("", "failed")]
+    assert [(t["row"], t["verdict"]) for t in second["tests"]] == [("right", "passed")]
+    assert found["SWR-9"]["unknown"] and not found["CB-1"]["unknown"]
+    own["references"] = {}
+    tester.call("PUT", "/projects/demo/data", content=own, version=1)
+    found = {r["name"]: r for r in tester.get("/projects/demo/coverage")["references"]}
+    assert found["SWR-2"]["tests"] == []
+
+
+def test_the_release_criteria_of_a_run(tester, do_run):
+    release = {"level": "smoke", "met": False, "criteria": [{"name": "x", "met": False}]}
+    run_id = do_run(_test("A-1"), release=release)
+    assert tester.get(f"/runs/{run_id}")["release"] == release
+    assert tester.get(f"/runs/{run_id}/events")["run"]["release"] == release
+    assert "release" not in tester.get("/runs")["items"][0]
+    assert tester.get(f"/runs/{do_run(_test('A-1'))}")["release"] is None
 
 
 def test_filters_and_pages(tester, do_run):

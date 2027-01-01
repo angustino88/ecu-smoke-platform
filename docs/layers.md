@@ -156,7 +156,8 @@ breaks.
 
 ## Requirements
 
-They stay in codebeamer, DOORS or your documents. A test only names their IDs, and the pages make links of them:
+They stay in codebeamer, DOORS or your documents. A test only names their IDs, and the pages make links of them. With an
+export as CSV, also those without a test are visible: [release.md](release.md).
 
 ```yaml
 references:

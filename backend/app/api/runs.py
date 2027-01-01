@@ -23,6 +23,11 @@ def summary(run: Run) -> dict:
     }
 
 
+def whole(run: Run) -> dict:
+    """With what only the page of this run shows"""
+    return summary(run) | {"release": run.release}
+
+
 @router.get("")
 def all_runs(
     _: Viewer,
@@ -129,7 +134,7 @@ def start(body: NewRun, user: Tester, s: Db) -> dict:
 def one(id: int, _: Viewer, s: Db) -> dict:
     run = runs.find(s, id)
     pipeline = run.payload.get("pipeline") or {"stages": []}
-    return summary(run) | {
+    return whole(run) | {
         "stages": [stage["name"] for stage in pipeline["stages"]],
         "variables": (pipeline.get("variables") or {}) | run.payload["variables"],
         "usual": runs.usual(s, run),
@@ -144,7 +149,7 @@ def events(id: int, _: Viewer, s: Db, after: int = 0) -> dict:
     found = list(s.scalars(query.order_by(RunEvent.number).limit(2000)))
     open_ones = select(Question).filter_by(run_id=id, closed=False).where(Question.yes.is_(None))
     return {
-        "run": summary(run),
+        "run": whole(run),
         "events": [{"number": e.number, "kind": e.kind, "at": e.at, "data": e.data} for e in found],
         "more": len(found) == 2000,
         "questions": [_question(q) for q in s.scalars(open_ones)] if run.state == "running" else [],

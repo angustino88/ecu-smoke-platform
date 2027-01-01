@@ -124,6 +124,7 @@ input[type='search']::-webkit-search-cancel-button { opacity: .6; }
 .search input { padding-left: 32px; }
 .field { display: grid; gap: 4px; align-content: start; }
 .field > span { font-weight: 500; font-size: 13px; }
+.several { display: grid; gap: 4px; } .several legend { padding: 0; font-weight: 500; font-size: 13px; } .several .row { gap: 4px 16px; } .several label { gap: 6px; }
 .field em { color: var(--bad); font-style: normal; }
 .check { display: inline-flex; gap: 8px; align-items: center; cursor: pointer; }
 fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
@@ -165,6 +166,7 @@ progress::-moz-progress-bar { background: var(--accent-fill); }
 i.good { background: var(--good-mark); } i.bad { background: var(--bad-mark); } i.warn { background: var(--warn-mark); } i.busy { background: var(--busy-mark); }
 .note { border-radius: var(--radius); padding: 9px 12px; background: var(--none-back); overflow-wrap: anywhere; white-space: pre-line; }
 .note.bad { background: var(--bad-back); color: var(--bad); } .detail .soft + .note { margin-top: 0; } .note.warn { background: var(--warn-back); color: var(--warn); } .note.good { background: var(--good-back); color: var(--good); }
+.criteria { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; } .criteria > li { display: flex; gap: 8px; align-items: flex-start; } .criteria > li > div { min-width: 0; overflow-wrap: anywhere; } .criteria summary { cursor: pointer; color: var(--soft); }
 .note .button { background: var(--card); }
 .empty { display: grid; justify-items: center; gap: 6px; padding: 56px 20px; text-align: center; }
 .empty > svg.lucide { width: 28px; height: 28px; color: var(--soft); stroke-width: 1.5; }

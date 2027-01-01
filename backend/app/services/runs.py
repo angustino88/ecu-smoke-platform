@@ -305,6 +305,7 @@ def finish(s: Session, run: Run, outcome: dict[str, Any]) -> None:
     late = run.lost
     _finish(run, outcome["verdict"], outcome.get("reason", ""))
     run.counts = outcome.get("counts", {})
+    run.release = outcome.get("release")
     if run.canceled_by and run.verdict == "canceled":
         run.reason = f"{run.canceled_by} has canceled the run."
     results.store(s, run, outcome.get("tests", []))

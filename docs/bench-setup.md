@@ -68,7 +68,7 @@ There are two ways to name a channel:
 - `channel: 0` with `options: {serial: 585416}`: the first channel of the interface with this serial number. It needs no
   entry in the Hardware Manager and stays the same when somebody connects a second interface.
 
-For CAN FD, set `fd: true` and `data_bitrate`. The sample point is 70 % then. For another one, write the segments into
+For CAN FD, set `fd: true` and `data_bitrate`. Without `data_bitrate`, the data is sent with the slow bit rate too. The sample point is 70 % then. For another one, write the segments into
 `options`, as in the CAN description of the vehicle: `tseg1_abr`, `tseg2_abr`, `sjw_abr` for the arbitration and
 `tseg1_dbr`, `tseg2_dbr`, `sjw_dbr` for the data. The sample point is (1 + tseg1) / (1 + tseg1 + tseg2).
 
@@ -81,6 +81,16 @@ For CAN FD, set `fd: true` and `data_bitrate`. The sample point is 70 % then. Fo
 
 For a Toellner with another voltage, see [extending.md](extending.md). After each switching the supply is asked whether
 its output is really on or off. An output that its protection has switched off is an error of the bench, not of the ECU.
+
+## Pins and measuring devices
+
+[peripherals.md](peripherals.md) has the lines of NI devices, dividers, PWM, and how a multimeter or an electronic load is
+connected.
+
+## Calibration
+
+Name the devices that measure in `equipment`, with serial number, certificate and the last valid day. Each report shows them, and
+a project can want a calibrated bench before a release: [release.md](release.md).
 
 ## Good to know
 
