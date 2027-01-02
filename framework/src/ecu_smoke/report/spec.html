@@ -9,10 +9,18 @@
 {% for x in layers %}<tr><td>{{ x.info.name }}</td><td class="num">{{ x.info.version }}</td><td>{{ x.info.team }}</td></tr>{% endfor %}
 </table></div>
 <p class="soft">Generated from the test files by ecu-smoke {{ version }}. <code>row.</code> means the current row of the list that a test runs for.</p>
+<h2>When a test has passed</h2>
+<ul>{% for rule in rules %}<li>{{ rule }}</li>{% endfor %}</ul>
+<h2>Overview</h2>
 <div class="card scroll"><table>
-<tr><th>Component</th><th class="r">Tests</th><th class="r">In the smoke test</th><th class="r">Switched off</th></tr>
+<tr><th>Component</th><th class="r">Tests</th><th class="r">In the smoke test</th><th class="r">Approved</th><th class="r">Switched off</th></tr>
 {% for short, name, entries in groups %}<tr><td><a href="#c-{{ short }}">{{ name }}</a></td><td class="r num">{{ entries|length }}</td>
-<td class="r num">{{ entries|selectattr('test.level', 'equalto', 'smoke')|list|length }}</td><td class="r num">{{ entries|selectattr('skip')|list|length }}</td></tr>{% endfor %}
+<td class="r num">{{ entries|selectattr('test.level', 'equalto', 'smoke')|list|length }}</td><td class="r num">{{ entries|selectattr('test.status', 'equalto', 'approved')|list|length }}</td><td class="r num">{{ entries|selectattr('skip')|list|length }}</td></tr>{% endfor %}
+</table></div>
+<div class="card scroll" style="margin-top:12px"><table>
+<tr><th>Method</th><th class="r">Tests</th></tr>
+{% for key, title in methods.items() %}{% set mine = namespace(n=0) %}{% for _, _, entries in groups %}{% for e in entries if key in e.test.methods %}{% set mine.n = mine.n + 1 %}{% endfor %}{% endfor %}
+<tr><td>{{ title }}</td><td class="r num">{{ mine.n }}</td></tr>{% endfor %}
 </table></div>
 {% for short, name, entries in groups %}
 <h2 id="c-{{ short }}">{{ name }}</h2>
@@ -25,6 +33,10 @@
 <div><dt>Run</dt><dd>{{ words(e.run) }}</dd></div>
 <div><dt>Precondition</dt><dd>{{ e.test.precondition }}</dd></div>
 <div><dt>From</dt><dd>{{ e.layer }}</dd></div>
+<div><dt>Status</dt><dd>{{ e.test.status|capitalize }}</dd></div>
+{% if e.methods %}<div><dt>Method</dt><dd>{{ e.methods }}</dd></div>{% endif %}
+{% if e.design %}<div><dt>Derived by</dt><dd>{{ e.design }}</dd></div>{% endif %}
+{% if e.asil %}<div><dt>Highest ASIL</dt><dd>{{ e.asil }}</dd></div>{% endif %}
 {% if e.test.owner %}<div><dt>Owner</dt><dd>{{ e.test.owner }}</dd></div>{% endif %}
 {% if e.test.references %}<div><dt>References</dt><dd>{% for r in e.test.references %}{% set place = r|link(links) %}{% if place %}<a href="{{ place }}">{{ r }}</a>{% else %}{{ r }}{% endif %}{% if not loop.last %}<br>{% endif %}{% endfor %}</dd></div>{% endif %}
 {% if e.adjusted %}<div><dt>Adjusted by</dt><dd>{{ e.adjusted|join(', ') }}</dd></div>{% endif %}
@@ -41,5 +53,13 @@
 </table></div>
 </section>
 {% endfor %}{% endfor %}
+{% if traced %}
+<h2 id="trace">Requirements and rules, and their tests</h2>
+<div class="card scroll"><table>
+<tr><th>Reference</th><th>ASIL</th><th>Title</th><th>Tests</th></tr>
+{% for name, asil, title, ids in traced %}{% set place = name|link(links) %}<tr><td>{% if place %}<a href="{{ place }}">{{ name }}</a>{% else %}{{ name }}{% endif %}</td><td>{{ asil }}</td><td>{{ title }}</td>
+<td>{% for id in ids %}<a href="#{{ id }}"><code>{{ id }}</code></a> {% else %}<span class="v error">No test</span>{% endfor %}</td></tr>{% endfor %}
+</table></div>
+{% endif %}
 </main>
 {% endblock %}

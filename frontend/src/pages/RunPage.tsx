@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, Download, FileText, RotateCcw, Square } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { call, e, get, type EventPage, type Question, type Run, type RunMeasurement, type RunTests } from '../api'
+import { call, e, get, type EventPage, type Question, type Release, type Run, type RunMeasurement, type RunTests } from '../api'
 import { Gauge, limits } from '../charts'
 import { VerdictBar } from '../charts/figures'
 import { Cells, type Cell } from '../charts/marks'
@@ -102,6 +102,7 @@ export function RunPage({ id }: { id: number }) {
       </div>}
       {over && results.data && results.data.tests.length > 0 && <Changes run={run} results={results.data} onShow={(change) => setQuery({ only: change, tab: null, test: null })} onAgainst={(other) => setQuery({ against: other })} />}
     </div></Panel>
+    {run.release && <ReleaseCriteria release={run.release} />}
     {run.kind === 'check' ? <Devices live={live} /> : <>
       {(run.state !== 'queued' || live.stages.length > 0) && <Stages names={about.data.stages} live={live} chosen={query.get('test')} onChoose={(key) => setQuery({ test: key, tab: null, only: null, q: null })} over={Boolean(over)} />}
       {run.state !== 'queued' && <Tabs value={tab} onChange={(next) => setQuery({ tab: next === 'tests' ? null : next })} items={[
@@ -115,8 +116,20 @@ export function RunPage({ id }: { id: number }) {
 }
 
 const FILES: Record<string, string> = {
-  'report.html': 'for people', 'result.json': 'everything as data', 'junit.xml': 'for other tools', 'measurements.csv': 'for a spreadsheet', 'run.log': 'what the bench has done', 'worker.log': 'messages of the program',
+  'report.html': 'for people', 'result.json': 'everything as data', 'junit.xml': 'for other tools', 'measurements.csv': 'for a spreadsheet', 'supply.csv': 'voltage and current over the whole run', 'run.log': 'what the bench has done', 'worker.log': 'messages of the program',
 }
+
+/** The criteria help a person to decide. They do not release anything. */
+function ReleaseCriteria({ release: { met, level, criteria } }: { release: Release }) {
+  const open = criteria.filter((c) => !c.met)
+  return <Panel title={met ? 'The release criteria are met' : `The release criteria are not met: ${open.length} of ${criteria.length} open`} about={`What the project wants to see of the ${level} tests before a release`}>
+    <ul className="criteria">{criteria.map((c) => <li key={c.name}>
+      <StateIcon state={c.met ? 'passed' : 'failed'} /><div>{c.name}{c.open.length > 0 && <Some label={`${c.open.length} open`} of={c.open} />}{c.accepted.length > 0 && <Some label={`${c.accepted.length} accepted with a deviation`} of={c.accepted} />}</div>
+    </li>)}</ul>
+  </Panel>
+}
+
+const Some = ({ label, of }: { label: string; of: string[] }) => <details><summary>{label}</summary><ul>{of.map((text) => <li key={text}>{text}</li>)}</ul></details>
 
 /** What this build has made better or worse */
 function Changes({ run, results, onShow, onAgainst }: { run: Run; results: RunTests; onShow: (change: string) => void; onAgainst: (run: string | null) => void }) {

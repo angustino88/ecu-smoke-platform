@@ -1,7 +1,9 @@
 """Drivers of real devices with a stand-in for the library of the manufacturer, and flashing"""
 
+import socket
 import subprocess
 import sys
+import time
 import types
 
 import pytest
@@ -30,15 +32,35 @@ class NiTask:
         for kind, name in names.items():
             add = {f"add_{name}_chan": self._add}
             setattr(self, f"{kind}_channels", types.SimpleNamespace(**add))
+        self.co_channels = types.SimpleNamespace(add_co_pulse_chan_freq=self._pulse)
+        self.ci_channels = types.SimpleNamespace(add_ci_pulse_chan_freq=self._add)
+        self.timing = types.SimpleNamespace(cfg_implicit_timing=lambda sample_mode: None)
+        NiTask.last = self
 
     def _add(self, channel, **_):
         self.kind = channel
 
+    def _pulse(self, channel, freq, duty_cycle):
+        self.kind, self.value = channel, (freq, duty_cycle)
+
+    def start(self):
+        self.started = True
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
     def write(self, value, auto_start):
         self.value = value
 
-    def read(self):
-        return self.value
+    def read(self, timeout=None):
+        if timeout is None:
+            return self.value
+        if isinstance(NiTask.pulses, Exception):
+            raise NiTask.pulses
+        return NiTask.pulses
 
     def close(self):
         self.closed = True
@@ -50,6 +72,9 @@ def ni(files, monkeypatch):
     system = types.SimpleNamespace(local=lambda: types.SimpleNamespace(devices=[usb]))
     library = types.ModuleType("nidaqmx")
     library.Task = NiTask
+    library.constants = types.SimpleNamespace(
+        AcquisitionType=types.SimpleNamespace(CONTINUOUS="continuous")
+    )
     library.errors = types.SimpleNamespace(Error=RuntimeError)
     library.system = types.SimpleNamespace(System=system)
     monkeypatch.setitem(sys.modules, "nidaqmx", library)
@@ -58,6 +83,16 @@ def ni(files, monkeypatch):
         "LAMP": {"channel": "Dev1/port0/line1", "type": "digital-input"},
         "SENSOR": {"channel": "Dev1/ao0", "type": "analog-output", "safe": 0.5},
         "MEASURE": {"channel": "Dev1/ai0", "type": "analog-input"},
+        "CURRENT": {
+            "channel": "Dev1/ai1",
+            "type": "analog-input",
+            "factor": 10,
+            "offset": -1,
+            "unit": "A",
+        },  # fmt: skip
+        "SUPPLY": {"channel": "Dev1/ao1", "type": "analog-output", "factor": 4},
+        "WHEEL": {"channel": "Dev1/ctr0", "type": "pwm-output", "active_low": True},
+        "FAN": {"channel": "Dev1/ctr1", "type": "pwm-input"},
     }
     bench = _bench(files, "ni", {"driver": "ni-daqmx", "lines": lines})
     device = bench.devices["ni"]
@@ -349,6 +384,128 @@ def test_a_recording_with_a_gap_is_an_error(t32, printed, records, size, problem
     assert program.done[-1] == "SNOOPer.RESet"
 
 
+def test_ni_analog_lines_in_the_unit_of_the_signal(ni):
+    ni._tasks["CURRENT"].value = 0.35
+    assert ni.get("CURRENT") == pytest.approx(2.5) and ni.unit("CURRENT") == "A"
+    ni.set("SUPPLY", 12)  # behind an amplifier with the factor 4
+    assert ni._tasks["SUPPLY"].value == 3
+    with pytest.raises(SpecError, match="between 0 and 20 V"):
+        ni.set("SUPPLY", 24)
+
+
+def test_ni_pwm(ni):
+    ni.set_pwm("WHEEL", 250, 30)
+    first = ni._tasks["WHEEL"]
+    assert first.value == (250, 0.7) and first.started  # active low
+    ni.set_pwm("WHEEL", 500, 50)
+    assert first.closed and ni._tasks["WHEEL"].value == (500, 0.5)
+    ni.safe_state()
+    assert "WHEEL" not in ni._tasks
+    with pytest.raises(SpecError, match="needs a frequency"):
+        ni.set("WHEEL", True)
+    with pytest.raises(SpecError, match="is an output"):
+        ni.get("WHEEL")
+
+    NiTask.pulses = types.SimpleNamespace(freq=199.5, duty_cycle=0.25)
+    assert ni.get_pwm("FAN") == (199.5, 25) and NiTask.last.closed
+    assert ni.get("FAN") == 199.5 and ni.unit("FAN") == "Hz"
+    NiTask.pulses = RuntimeError("no samples")
+    with pytest.raises(BenchError, match="cannot measure FAN"):
+        ni.get_pwm("FAN")
+    NiTask.pulses.error_code = -200284  # the line stands still, and that is a result
+    assert ni.get_pwm("FAN") == (0, 0)
+
+
+# ---- Measuring devices and loads
+
+
+class Meter:
+    """A meter and a load in one: remembers its commands"""
+
+    def __init__(self):
+        self.done, self.errors, self.current = [], [], "2.5E-01"
+
+    def __call__(self, connection):
+        for line in connection.rfile:
+            command = line.decode().strip()
+            self.done.append(command)
+            reply = {"*IDN?": "ACME,LOAD 7,1", "MEAS:CURR?": self.current}.get(command)
+            if command == "SYST:ERR?":
+                reply = self.errors.pop(0) if self.errors else '0,"No error"'
+            elif command == "CURR 9":
+                self.errors.append('-222,"Data out of range"')
+            if reply is not None:
+                connection.wfile.write(reply.encode() + b"\n")
+
+
+@pytest.fixture
+def meter(files):
+    from ecu_smoke.simulation.world import _Server
+
+    device = Meter()
+    server = _Server(device)
+    lines = {
+        "LAMP_CURRENT": {"read": "MEAS:CURR?", "factor": 10, "unit": "A"},
+        "LOAD": {
+            "set": "CURR {value}",
+            "activate": "INP ON",
+            "release": "INP OFF",
+            "max": 9,
+            "unit": "A",
+        },
+        "RELAY": {"activate": "ROUT ON", "release": "ROUT OFF"},
+    }
+    address = f"TCPIP::127.0.0.1::{server.port}::SOCKET"
+    settings = {"driver": "scpi-io", "address": address, "identity": "LOAD 7", "lines": lines}
+    bench = _bench(files, "meter", settings)
+    bench.devices["meter"].connect()
+    yield device, bench.devices["meter"]
+    bench.devices["meter"].close()
+    server.stop()
+
+
+def test_a_device_whose_commands_are_in_the_bench_file(meter):
+    device, lines = meter
+    assert lines.identify() == "ACME,LOAD 7,1"
+    assert lines.get("LAMP_CURRENT") == 2.5 and lines.unit("LAMP_CURRENT") == "A"
+    device.done.clear()
+    lines.set("LOAD", 0.00005)
+    lines.set("RELAY", True)
+    lines.safe_state()
+    sent = [x for x in device.done if x != "SYST:ERR?"]
+    assert sent == ["CURR 0.00005", "INP ON", "ROUT ON", "INP OFF", "ROUT OFF"]
+    with pytest.raises(BenchError, match="out of range"):
+        lines.set("LOAD", 9)
+    for line, value, reason in [
+        ("LOAD", 10, "between 0 and 9 A"),
+        ("LAMP_CURRENT", True, "is an input"),
+        ("LAMP_CURRENT", 1, "only be switched"),
+        ("RELAY", 3, "only be switched"),
+    ]:
+        with pytest.raises(SpecError, match=reason):
+            lines.set(line, value)
+    with pytest.raises(SpecError, match="is an output"):
+        lines.get("LOAD")
+    device.current = "OVLD"
+    with pytest.raises(BenchError, match="not a number"):
+        lines.get("LAMP_CURRENT")
+
+
+@pytest.mark.parametrize(
+    ("line", "reason"),
+    [
+        ({"unit": "A"}, "needs read, set or activate"),
+        ({"set": "CURR {value}", "max": 1}, "needs release"),
+        ({"set": "CURR {value}", "release": "INP OFF"}, "and max"),
+        ({"set": "CURR 1", "release": "INP OFF", "max": 1}, "needs {value}"),
+    ],
+)
+def test_a_line_that_could_not_be_made_harmless(files, line, reason):
+    settings = {"driver": "scpi-io", "address": "x", "identity": "x", "lines": {"A": line}}
+    with pytest.raises(SpecError, match=reason):
+        _bench(files, "meter", settings)
+
+
 # ---- Power supplies
 
 
@@ -434,6 +591,18 @@ def test_an_output_that_its_protection_switches_off_is_a_bench_error(toellner, m
     device.trips = True
     with pytest.raises(BenchError, match="channel 1 stays off. Has its protection"):
         supply.switch(1, True)
+
+
+def test_commands_do_not_wait_for_each_other(toellner, files):
+    """Without TCP_NODELAY, each of them takes 40 ms."""
+    project, config, _ = files.load()
+    with Bench(config, project) as bench:
+        start = time.monotonic()
+        for _ in range(20):
+            bench.devices["dp832"].set_output(1, 5, 1)
+        assert time.monotonic() - start < 0.4
+    telnet = toellner[1]._visa._socket
+    assert telnet.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY)
 
 
 def test_telnet_without_an_answer(files):

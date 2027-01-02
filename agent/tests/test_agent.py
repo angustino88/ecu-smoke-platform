@@ -121,6 +121,18 @@ def test_a_run(server, agent):
     assert not list((agent.home / "runs").iterdir())
 
 
+def test_too_much_current_blocks_the_bench(server, agent, monkeypatch):
+    supply = {"driver": "scpi-power", "profile": "rigol-dp832", "address": "simulated"}
+    rail = {"device": "supply", "channel": 1, "voltage": 13.5, "current": 3, "max_voltage": 16}
+    monkeypatch.setitem(BENCH, "devices", {"supply": supply})
+    monkeypatch.setitem(BENCH, "rails", {"KL30": rail | {"trip_current": 0.1, "trip_time": "0ms"}})
+    agent.execute(lease(["power.on", {"wait": "5s"}]))
+    (outcome,) = server.outcomes
+    assert (outcome["verdict"], outcome["unsafe"]) == ("failed", True)
+    assert "KL30 took 0.21 A" in outcome["reason"]
+    assert b"KL30,13.5,0.21" in server.files["supply.csv"]
+
+
 def test_a_changed_build_is_not_flashed(server, agent):
     file = {"id": 1, "name": "app.hex", "kind": "hex", "sha256": "0" * 64}
     agent.execute(lease([{"wait": "1ms"}], build={"id": 7, "values": {}, "files": [file]}))

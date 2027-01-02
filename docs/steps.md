@@ -14,6 +14,16 @@ Measures the cycle time and checks the length of a message
 | `tolerance` | number |  | Of the mean cycle time: 0.1 is 10 % |
 | `frames` | integer |  |  |
 
+## `can.errors`
+
+Counts the error frames on the bus. They come from a wrong bit rate or sample point, a bad cable or a missing resistor, and the messages can look right all the same.
+
+| Field | Value | Needed | Notes |
+|---|---|---|---|
+| `bus` | string |  | Name of the bus. Empty: the first one |
+| `time` | such as `500ms` |  |  |
+| `max` | integer |  | So many are allowed |
+
 ## `can.expect`
 
 Waits for a message of the ECU, or for a value of its signal
@@ -30,6 +40,16 @@ Waits for a message of the ECU, or for a value of its signal
 | `within` | such as `500ms` | yes |  |
 | `holds` | such as `500ms` |  |  |
 | `since` | `now`, `power_on` |  |  |
+
+## `can.gap`
+
+Checks the longest pause of a message since the first step of the test, also while other steps were running. So it finds an ECU that has started again for a moment.
+
+| Field | Value | Needed | Notes |
+|---|---|---|---|
+| `bus` | string |  | Name of the bus. Empty: the first one |
+| `message` | string | yes |  |
+| `max` | such as `500ms` | yes | Longer than the cycle time and shorter than a start |
 
 ## `can.load`
 
@@ -93,6 +113,7 @@ Sends one frame
 | `id` | such as `0x7E0` | yes |  |
 | `data` | such as `22 F1 90` | yes |  |
 | `extended` | boolean |  |  |
+| `fd` | boolean |  | Empty: as the bus. false: a classic frame |
 
 ## `can.signal`
 
@@ -169,17 +190,41 @@ Steps with a common title
 
 ## `io.expect`
 
-Checks a digital (0 or 1) or an analog input
+Checks a digital input (0 or 1), an analog one, or the frequency of a PWM input
 
 | Field | Value | Needed | Notes |
 |---|---|---|---|
+| `line` | string | yes |  |
 | `equals` | number |  |  |
 | `tolerance` | number |  |  |
 | `min` | number |  |  |
 | `max` | number |  |  |
 | `within` | such as `500ms` |  |  |
 | `holds` | such as `500ms` |  |  |
+
+## `io.pwm`
+
+Sends a PWM signal or a frequency until the end of the test, such as that of a speed sensor. For 0 % or 100 %, use a digital line.
+
+| Field | Value | Needed | Notes |
+|---|---|---|---|
 | `line` | string | yes |  |
+| `frequency` | number | yes | Hz |
+| `duty` | number |  | % |
+
+## `io.pwm_expect`
+
+Measures frequency and duty cycle. A line that stands still has 0 Hz at each level.
+
+| Field | Value | Needed | Notes |
+|---|---|---|---|
+| `line` | string | yes |  |
+| `frequency` | number |  | Hz |
+| `frequency_tolerance` | number |  | In % of the frequency |
+| `duty` | number |  | % |
+| `duty_tolerance` | number |  | In points: 50 with 2 is 48 % to 52 % |
+| `within` | such as `500ms` |  |  |
+| `holds` | such as `500ms` |  |  |
 
 ## `io.set`
 
@@ -189,7 +234,7 @@ Switches a relay or a digital line, or sets an analog one, until the end of the 
 |---|---|---|---|
 | `line` | string | yes |  |
 | `active` | boolean |  |  |
-| `value` | number |  |  |
+| `value` | number |  | In the unit of the line, such as V |
 
 ## `power.cycle`
 
@@ -230,6 +275,17 @@ Switches rails on with the voltage and the limits of the bench file
 | Field | Value | Needed | Notes |
 |---|---|---|---|
 | `rails` | list |  |  |
+| `off_time` | such as `500ms` |  | Since `power.off`, at least. An ECU keeps its RAM for a moment |
+
+## `power.profile`
+
+Changes the voltage of a rail along several points, such as the start of an engine. Between two points it follows a line. Two points at the same time are a jump. A bench supply needs some 10 ms for each value, so shorter pulses need a generator. The end of the test sets it back.
+
+| Field | Value | Needed | Notes |
+|---|---|---|---|
+| `rail` | string | yes |  |
+| `points` | such as `[['0s', 13.5], ['100ms', 6.5], ['1s', 6.5], ['1.5s', 13.5]]` | yes | Time since the start, and V within the limits of the bench file |
+| `max_delay` | such as `500ms` |  | How late a point may come. More is an error of the bench |
 
 ## `power.ramp`
 

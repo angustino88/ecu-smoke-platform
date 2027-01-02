@@ -41,6 +41,9 @@ class TestResult:
     steps: list[StepResult] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     references: list[str] = field(default_factory=list)
+    asil: str = ""  # the highest one of its requirements
+    status: str = ""  # draft, approved
+    methods: list[str] = field(default_factory=list)
     tags: list[str] = field(default_factory=list)
     owner: str = ""  # who looks first: of the test, or else the team of its layer
     layer: str = ""
@@ -68,6 +71,23 @@ class StageResult:
 
 
 @dataclass
+class Criterion:
+    name: str
+    met: bool
+    open: list[str] = field(default_factory=list)  # why it is not met
+    accepted: list[str] = field(default_factory=list)  # open, but with a deviation
+
+
+@dataclass
+class ReleaseResult:
+    """Whether the run shows what the project wants before a release. A person still decides."""
+
+    level: str
+    met: bool
+    criteria: list[Criterion] = field(default_factory=list)
+
+
+@dataclass
 class RunResult:
     project: str
     bench: str
@@ -81,8 +101,13 @@ class RunResult:
     links: dict[str, str] = field(default_factory=dict)  # of references, see `spec/links.py`
     devices: dict[str, str] = field(default_factory=dict)
     environment: dict[str, str] = field(default_factory=dict)  # programs that took part
+    equipment: list[dict[str, Any]] = field(default_factory=list)  # with its calibration
+    requirements: list[dict[str, Any]] = field(default_factory=list)  # and what this run says
+    release: ReleaseResult | None = None  # only if the project has criteria
     duration: float = 0.0
     problem: str = ""  # that ended the whole run
+    unsafe: str = ""  # what may still be on, although the run has ended
+    supply: list[Measurement] = field(default_factory=list)  # over the whole run
     stages: list[StageResult] = field(default_factory=list)
     tests: list[TestResult] = field(default_factory=list)
 

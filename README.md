@@ -21,6 +21,8 @@ and a project team gives only what is special for its ECU. See [layers.md](docs/
 | [web.md](docs/web.md) | People who test |
 | [layers.md](docs/layers.md) | Base team, customer teams and project teams: how they share tests |
 | [writing-tests.md](docs/writing-tests.md), [steps.md](docs/steps.md), [e2e.md](docs/e2e.md) | People who write tests |
+| [peripherals.md](docs/peripherals.md) | Pins, ADC, PWM, measuring devices and the CAN bus |
+| [release.md](docs/release.md) | Requirements, review of tests, and what a build needs before a release |
 | [server.md](docs/server.md), [bench-setup.md](docs/bench-setup.md) | People who run the server or a bench |
 | [architecture.md](docs/architecture.md), [extending.md](docs/extending.md) | Developers |
 
@@ -75,11 +77,14 @@ python setup_venv.py
 | `check` | Connects to each device and asks who it is |
 | `scan` | Lists the CAN channels, serial ports and SCPI devices of this PC, with their settings for a bench file |
 | `spec` | Writes the test specification from the test files, also for one project and as HTML |
+| `lint` | Checks the test cases as a reviewer would: purpose, method, reference, and whether a test checks anything |
+| `trace` | Shows which test checks which requirement, and which one has no test. With `-r result.json` also the results |
 | `e2e` | Lists the E2E profiles, or checks the protection of a project with frames from a log |
 | `steps` | Lists all steps. `--markdown` writes `docs/steps.md` |
 | `schema` | JSON schema of the files, for the help in an editor |
 
-`run` ends with 0 (passed), 1 (not passed) or 2 (wrong files).
+`run` ends with 0 (passed), 1 (not passed) or 2 (wrong files). With `--release`, it ends with 1 also if the release criteria of
+the project are not met, such as a test without data or a requirement without a test. See [release.md](docs/release.md).
 
 ## Develop
 

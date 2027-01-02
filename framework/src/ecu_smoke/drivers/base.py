@@ -49,6 +49,10 @@ class Device(ABC):
     @abstractmethod
     def close(self) -> None: ...
 
+    def probe(self) -> None:
+        """Raises BenchError if the connection is lost. Only between two tests."""
+        self.identify()
+
 
 class Debugger(Device):
     kind = "debugger"
@@ -125,6 +129,27 @@ class IoDevice(Device):
     def get(self, line: str) -> bool | float:
         raise SpecError(f"{self.name} cannot read {line}")
 
+    def unit(self, line: str) -> str:
+        """Of an analog line"""
+        return ""
+
+    def set_pwm(self, line: str, frequency: float, duty: float) -> None:
+        """Hz and %. `set(line, False)` ends it."""
+        raise SpecError(f"{self.name} cannot send a PWM signal on {line}")
+
+    def get_pwm(self, line: str) -> tuple[float, float]:
+        """Hz and %. Both are 0 if the line stands still: that is a result and not an error."""
+        raise SpecError(f"{self.name} cannot measure a PWM signal on {line}")
+
+
+def type_of(devices: dict[str, dict[str, Any]], line: str) -> str:
+    """What the bench file says about a line: digital-input, pwm-output and so on. Empty: nothing"""
+    for settings in devices.values():
+        config = settings.get("lines", {}).get(line)
+        if isinstance(config, dict):
+            return str(config.get("type", ""))
+    return ""
+
 
 class RemoteHost(Device):
     kind = "remote"
@@ -137,7 +162,7 @@ class RemoteHost(Device):
 
 
 _DRIVERS: dict[str, type[Device]] = {}
-_OWN = ["trace32", "scpi_power", "serial_relay", "ni_daqmx", "ssh"]
+_OWN = ["trace32", "scpi_power", "scpi_io", "serial_relay", "ni_daqmx", "ssh"]
 
 
 def driver[T: type[Device]](name: str) -> Callable[[T], T]:

@@ -5,10 +5,12 @@ test files (YAML) ──> spec/     reads and checks files, puts the layers on t
 project, bench    ──> engine/   plan: fills in project data, checks every step before the run
                       engine/   runner: runs steps, decides the verdict, always cleans up
                       steps/    one class for each step: fields, text for people, action
-                      bench.py  everything that is connected
+                      bench.py  everything that is connected, switches off at the end
+                      safety.py rules for lines, a thread that looks at the supply during the run
                       drivers/  debugger, power supply, IO, remote computer, programs
                       can/      one connection per bus: other ECUs, monitor, bus log
                       uds/      requests, response times, fault memory, keys
+                      engine/release.py: compares the run with what the project wants before a release
                       report/   HTML, JSON, JUnit XML, CSV of the measured values, test specification
 simulation/           an ECU, a power supply and a relay module without hardware
 ```
@@ -39,13 +41,16 @@ always say the same. See [layers.md](layers.md).
 Only `passed` counts as passed. The exception that a step raises decides: `CheckFailed` is failed, every
 other one is error.
 
+The release criteria of a project are something else: they say what is still open before a release, and they never change a
+verdict. See [release.md](release.md).
+
 The verdict of a run never changes afterwards. A person can say why a test has failed (software, test, bench, no
 problem). This *review* is kept next to the verdict, with name and time.
 
 ## Evidence
 
 At the first failure of a test, the runner keeps what the bench looks like at this moment: voltage and current of each
-supply, and the last 60 messages on the buses, with their decoded signals. Nothing is sent to the ECU for this, so
+supply, the last 60 messages on the buses with their decoded signals, and the number of error frames. Nothing is sent to the ECU for this, so
 looking does not change what is there.
 
 ## Rules
@@ -77,6 +82,10 @@ messages must be measured on the real bench before narrow limits are used.
 | SCPI driver and DP832 profile | Against a simulated DP832 with the commands of its manual |
 | Telnet, Toellner profile | Against a stand-in with the commands of the reference tools of the bench |
 | Serial relay driver | Against a simulated module |
+| Protection, lost devices, self-test | Against the simulated supply and relay, with cut connections |
+| `scpi-io` | Against a stand-in for a meter and a load. Not with a real device |
+| NI-DAQmx: scaling and PWM | Only against a stand-in for its library |
+| Each platform test | `tools/check_defects.py` of the assets breaks the simulated ECU and looks whether the test finds it |
 | Web page | Automatic tests in Chromium with real answers of the server: work of a tester, accessibility (axe, WCAG 2.2 AA) of every page in light and dark, phone size |
 | Server, agent | Automatic tests with PostgreSQL 18, a real agent process and the simulated ECU: network loss, crash, cancel, questions |
 | TRACE32, Vector, NI-DAQmx, SSH, seed-to-key DLL | **Not yet.** Written from the documentation of their libraries |

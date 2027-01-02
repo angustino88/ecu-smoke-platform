@@ -216,6 +216,8 @@ class Run(Base):
     verdict: Mapped[str | None] = mapped_column(String(12))
     reason: Mapped[str] = mapped_column(default="")
     counts: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    # What the release criteria of the project say. Only if it has some
+    release: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True), deferred=True)
     files: Mapped[dict[str, Any]] = mapped_column(default=dict)  # name and size
 
 

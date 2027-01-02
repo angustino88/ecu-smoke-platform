@@ -66,7 +66,7 @@ class Simulation:
             elif settings.get("port") == "simulated":
                 port = self._serve(self._relay(settings["lines"]))
                 settings["port"] = f"socket://127.0.0.1:{port}"
-            elif settings.get("driver") == "simulated-debugger":
+            elif settings.get("driver") in ("simulated-debugger", "simulated-io"):
                 settings["ecu"] = self.ecu
 
     def _serve(self, handle: Callable[[Any], None]) -> int:

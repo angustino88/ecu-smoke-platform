@@ -9,6 +9,8 @@ tests:
     title: A lock request reaches the door control
     level: smoke                # or full
     objective: Why this test exists
+    methods: [interface]
+    design: [requirements-analysis]
     steps:
       - can.signal: {message: BodyCmd, signal: LockReq, value: 1}
       - t32.expect: {variable: DoorCtrl_State, equals: 2, within: 500ms}
@@ -19,6 +21,8 @@ tests:
 | `id` | Capital letters and three digits at the end. It never changes |
 | `component` | For the report. Empty: the first part of the ID |
 | `level` | `smoke` runs in every test, `full` only in the full one |
+| `methods`, `design` | What kind of test it is, and how its values were found. See [release.md](release.md) |
+| `status` | `draft`, or `approved` after a review |
 | `references` | IDs of the requirements that it checks. They stay in codebeamer, DOORS or your documents. With `reference_links` in the project, the pages link to them |
 | `owner` | Person or team that keeps the test up to date. Empty: the team of its layer |
 | `replaces` | Test of a layer below that this one replaces |
@@ -81,6 +85,11 @@ the moment of a sample: the result names the longest distance between two of the
 
 `can.message` stops a message or sends it with a wrong checksum, counter, data ID or length, also for an exact number
 of frames. [e2e.md](e2e.md) has the errors and how a project describes the protection of its messages.
+
+## Pins
+
+`io.set`, `io.expect`, `io.pwm` and `io.pwm_expect` use the lines of the bench file. [peripherals.md](peripherals.md) has the
+devices and examples.
 
 ## Is a test stable?
 

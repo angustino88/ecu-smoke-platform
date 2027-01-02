@@ -5,7 +5,7 @@
 | **Overview** | See the newest result, and if the software gets better or worse: pass rate, each run, which component fails in which run, tests that fail most, unstable and slow tests, causes of failures, and what the benches have done |
 | **Runs** | Find a run, start one, watch it step by step, cancel it, answer its questions |
 | **History** | Results of each test over the last runs, as a table of tests and runs |
-| **Requirements** | Which test checks which requirement, and its newest result. The ID leads to codebeamer, DOORS or your document |
+| **Requirements** | Which test checks which requirement, and its newest result. **Without any test** shows the gaps, if the project has a file with its requirements. The ID leads to codebeamer, DOORS or your document |
 | **Tests** | Look at all tests in words. Write own tests, check them, try them on a bench. Change a shared test for this project. See the history and the measured values of a test |
 | **Project data** | See the layers of the project, and fill in what the tests need: variables, limits, DTCs. Change a shared test or switch it off, with a reason |
 | **Pipelines** | Say what happens in which order, and when it starts by itself |
@@ -76,6 +76,9 @@ review of the last time, and you can use it again.
 **Measured values** has all numbers of the run next to those of the run before. A value close to its limit is a warning,
 although the test has passed. **CSV** opens them in Excel. **Files** has the report, `junit.xml`, the log and the bus logs
 (BLF, for CANoe or CANalyzer).
+
+If the project has release criteria, the run also says which of them are met. They help a person to decide and release nothing
+by themselves, see [release.md](release.md).
 
 ## Pipelines
 

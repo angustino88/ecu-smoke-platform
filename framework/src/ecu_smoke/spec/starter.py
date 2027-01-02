@@ -159,7 +159,13 @@ skip: {}
 references: {}
 #   COM-005: [CB-4711]
 # reference_links:
-#   CB-*: https://alm.example.com/cb/issue/*""".split("\n")
+#   CB-*: https://alm.example.com/cb/issue/*
+
+# An export of these requirements, to see which one has no test, and what a run must show before a
+# release. See docs/release.md of ecu-smoke-platform
+# requirements:
+#   software: {file: requirements/software.csv, ids: CB-*}
+# release: {level: full, requirements: true, approved: true, calibrated: true}""".split("\n")
 
 
 def layer(name: str, tests: TestSet) -> dict[str, str]:

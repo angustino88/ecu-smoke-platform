@@ -587,7 +587,7 @@ wheels = [
 
 [[package]]
 name = "ecu-smoke"
-version = "0.3.0"
+version = "0.4.0"
 source = { editable = "framework" }
 dependencies = [
     { name = "can-isotp" },
@@ -657,7 +657,7 @@ provides-extras = ["trace32", "ni", "ssh", "bench", "dev"]
 
 [[package]]
 name = "ecu-smoke-agent"
-version = "0.3.0"
+version = "0.4.0"
 source = { editable = "agent" }
 dependencies = [
     { name = "ecu-smoke" },

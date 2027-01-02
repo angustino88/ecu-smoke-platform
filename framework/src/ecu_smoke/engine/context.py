@@ -35,7 +35,7 @@ class Context:
         self.log = log or (lambda text: None)
         self._ask = ask
         self.measurements: list[Measurement] = []  # of the current step
-        self.powered_at = float("-inf")
+        self.powered_at = self.off_at = float("-inf")
         self.start_test(float("inf"))
 
     def start_test(self, timeout: float) -> None:
@@ -44,6 +44,8 @@ class Context:
         self._undo: list[tuple[str, Callable[[], Any], bool]] = []
         self._timeout = timeout
         self._deadline = time.monotonic() + timeout
+        self.begun_at = time.monotonic()  # the runner sets it again at the first own step
+        self.bench.start_test()
 
     @contextmanager
     def nested(self) -> Iterator[None]:
@@ -73,6 +75,8 @@ class Context:
     def alive(self) -> None:
         if self.cancel.is_set():
             raise Canceled("the run was canceled")
+        if error := self.bench.protected():
+            raise error
         if time.monotonic() > self._deadline:
             raise BenchError(f"the test takes longer than {format_duration(self._timeout)}")
 
@@ -112,6 +116,7 @@ class Context:
 
     def power_off(self, rails: list[str] | None) -> None:
         self.bench.power_off(rails)
+        self.off_at = time.monotonic()
         self.forget_memory()
 
     def forget_memory(self) -> None:

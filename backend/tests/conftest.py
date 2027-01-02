@@ -39,6 +39,7 @@ PROJECT = {
     "values": {"start": "800ms"},
     "writable": {"variables": ["Test_*"]},
     "layers": ["../../customers/oem-a"],
+    "requirements": {"own": {"file": "requirements.csv", "ids": "SWR-*"}},
 }
 CUSTOMER = {
     "set.yaml": """
@@ -106,6 +107,9 @@ def repository():
         (root / "customers/oem-a" / name).write_text(text)
     (root / "platform/base.yaml").write_text(TESTS)
     (root / "projects/demo/project.yaml").write_text(yaml.safe_dump(PROJECT))
+    (root / "projects/demo/requirements.csv").write_text(
+        "ID,Title,ASIL\nSWR-1,The lamp is on,B\nSWR-2,The door is closed,QM\n"
+    )
     shutil.copy(DEMO / "demo.dbc", root / "projects/demo/demo.dbc")
     (root / "projects/broken/project.yaml").write_text("project: x\nvaluess: {}\n")
     (root / "benches/sim.yaml").write_text(yaml.safe_dump(BENCH))

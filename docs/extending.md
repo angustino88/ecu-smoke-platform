@@ -49,6 +49,15 @@ The fields give the check of the test files, the form in the web editor and `doc
 report and the test specification. Raise `CheckFailed` when the ECU is wrong and `BenchError` when the
 bench is.
 
+## A device that can be lost
+
+`probe` of a driver says whether its connection is still there, by default with `identify`. It runs after each test with an error and must
+not switch anything. If it raises `BenchError`, the bench calls `close`, `connect` and `safe_state`, so these three must also work after
+a connection was lost. `safe_state` has to raise `BenchError` if it could not switch off: only then does a person hear about it.
+
+Steps and Python functions get a line with `ctx.bench.io("NAME")`. It knows the rules in `safety`. Do not take the device out of
+`bench.devices` for switching: then nobody checks them, and the supervision can talk to the device at the same time.
+
 ## A power supply
 
 Most SCPI supplies need only a profile. Copy `drivers/profiles/rigol-dp832.yaml` next to the bench file and
@@ -65,7 +74,15 @@ write its name into `profile`. What a profile can have besides the commands:
 
 `toellner-toe8952.yaml` uses all of them. An address `telnet://host:port` is for devices that expect a Telnet client.
 
+## A measuring device, a load or a generator
+
+If it understands SCPI commands, the driver `scpi-io` needs only its commands in the bench file, see
+[peripherals.md](peripherals.md).
+
 ## Another device
+
+An `IoDevice` can have `set_pwm`, `get_pwm` and `unit` besides `set` and `get`. If its lines have a `type` such as
+`digital-output`, a line of the wrong type is found before the run.
 
 Inherit from `IoDevice`, `PowerSupply`, `Debugger` or `RemoteHost` in `ecu_smoke.drivers.base`, register it with
 `@driver("name")`, and name the module in the entry points `ecu_smoke.drivers`. All steps of its kind work

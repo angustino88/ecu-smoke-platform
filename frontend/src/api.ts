@@ -24,7 +24,10 @@ export interface Run {
   state: 'queued' | 'running' | 'finished'
   started_at: string | null; finished_at: string | null; last_contact: string | null; canceled_by: string | null
   verdict: Verdict | null; reason: string; counts: Partial<Record<Verdict, number>>; files: Record<string, number>
+  release?: Release | null // not in lists
 }
+/** What the release criteria of the project say about a run */
+export interface Release { level: string; met: boolean; criteria: { name: string; met: boolean; open: string[]; accepted: string[] }[] }
 export interface RunList { items: (Run & { unreviewed: number })[]; total: number }
 export interface RunEvent { number: number; kind: string; at: string; data: Record<string, unknown> }
 export interface Question { run: number; name: string; message: string; until: string; title?: string; bench?: string }
@@ -68,8 +71,11 @@ export interface Overview {
 export interface PastResult { run: number; at: string; build: string; bench: string | null; row: string; verdict: Verdict; reason: string; duration: number; cause: Cause | null }
 export interface TrendPoint { run: number; at: string; build: string; bench: string | null; value: number; low: number | null; high: number | null; verdict: Measurement['verdict'] }
 export interface Trend { name: string; unit: string; points: TrendPoint[] }
-export interface CoveredTest { id: string; title: string; component: string; verdict: Verdict | null; run: number | null }
-export interface Coverage { references: { name: string; link: string | null; tests: CoveredTest[] }[]; without: CoveredTest[] }
+export interface CoveredTest { id: string; row: string; title: string; component: string; verdict: Verdict | null; run: number | null }
+export interface Coverage {
+  references: { name: string; link: string | null; title: string; asil: string; unknown: boolean; tests: CoveredTest[] }[]
+  without: CoveredTest[]; problem: string
+}
 
 export type Step = Record<string, unknown> // one entry: name and arguments
 export interface Stage { name: string; when?: string; retries?: number; timeout?: string; steps: Step[] }
@@ -92,6 +98,7 @@ export interface TestRow {
 }
 export interface TestContent {
   id: string; title: string; level?: string; owner?: string; tags?: string[]; objective?: string; precondition?: string; references?: string[]
+  methods?: string[]; design?: string[]; status?: 'draft' | 'approved'
   data?: Record<string, string>; for_each?: string | null; setup?: Step[]; steps: Step[]; teardown?: Step[]
   [other: string]: unknown
 }

@@ -27,6 +27,7 @@
 {% for s in e.supply %}<tr><td>{{ s.rail }}</td>{% if s.problem %}<td colspan="3">{{ s.problem }}</td>{% else %}
 <td class="r num">{{ '%.2f'|format(s.voltage) }} V</td><td class="r num">{{ '%.3f'|format(s.current) }} A</td><td></td>{% endif %}</tr>{% endfor %}
 </table></div>{% endif %}
+{% if e.errors %}<p>Error frames in the 10 s before the failure: {% for bus, number in e.errors.items() %}{{ bus }} {{ number }}{% if not loop.last %}, {% endif %}{% endfor %}. Check the bit rate, the cable and the resistors of the bus too.</p>{% endif %}
 {% if e.trace %}<h3>Last frames on the bus before the failure</h3><div class="scroll"><table class="trace">
 <tr><th class="r">Time</th><th>Direction</th><th>ID</th><th>Message</th><th>Data</th><th>Signals</th></tr>
 {% for f in e.trace %}<tr{% if f.direction == 'from ECU' %} class="ecu"{% endif %}><td class="r num">{{ '%.1f'|format(f.time * 1000) }} ms</td><td>{{ f.direction }}</td>
@@ -41,9 +42,10 @@
 <span class="soft num">{% if t.duration %}{{ t.duration|duration }}{% endif %}</span></summary>
 <div class="body">
 {% if t.reason %}<p class="reason {{ t.verdict|replace(' ', '') }}">{{ t.reason }}</p>{% endif %}
-{% for w in t.warnings %}<p class="reason error">Clean up: {{ w }}</p>{% endfor %}
-{% if t.adjusted or t.references or t.owner %}<p class="soft">
+{% for w in t.warnings %}<p class="reason error">Bench: {{ w }}</p>{% endfor %}
+{% if t.adjusted or t.references or t.owner or t.asil %}<p class="soft">
 {% if t.references %}Checks {% for r in t.references %}{% set place = r|link(run.links) %}{% if place %}<a href="{{ place }}">{{ r }}</a>{% else %}{{ r }}{% endif %}{% if not loop.last %}; {% endif %}{% endfor %}. {% endif %}
+{% if t.asil %}{{ 'QM' if t.asil == 'QM' else 'ASIL ' ~ t.asil }}. {% endif %}
 {% if t.owner %}Owner: {{ t.owner }}. {% endif %}
 {% for a in t.adjusted %}<br>Adjusted by {{ a }}{% endfor %}</p>{% endif %}
 {{ steps(t) }}
@@ -55,6 +57,7 @@
 {% block body %}
 <main>
 <header>{{ verdict(run.verdict) }}<h1>{{ run.project }}{% if run.build.sw_version %} {{ run.build.sw_version }}{% endif %}</h1></header>
+{% if run.unsafe %}<p class="reason failed"><strong>Not safe.</strong> Look at the bench: {{ run.unsafe }}</p>{% endif %}
 {% if run.problem %}<p class="reason error">{{ run.problem }}</p>{% endif %}
 <dl class="card facts">
 <div><dt>Started</dt><dd>{{ started }}</dd></div>
@@ -66,6 +69,17 @@
 {% if total %}
 <div class="bar" role="img" aria-label="{% for v in verdicts %}{{ counts[v] }} {{ v }} {% endfor %}">{% for v in verdicts %}<i class="{{ v|replace(' ', '') }}" style="flex:{{ counts[v] }}"></i>{% endfor %}</div>
 <div class="legend">{% for v in verdicts %}<span><i class="{{ v|replace(' ', '') }}"></i><b>{{ counts[v] }}</b> {{ v }}</span>{% endfor %}<span class="soft"><b>{{ total }}</b> in total</span></div>
+{% endif %}
+
+{% if run.release %}
+<h2>Release</h2>
+<p class="reason {{ 'passed' if run.release.met else 'error' }}">{% if run.release.met %}All criteria are met. {% else %}{{ run.release.criteria|rejectattr('met')|list|length }} of {{ run.release.criteria|length }} criteria are not met. {% endif %}The decision to release stays with a person.</p>
+<div class="card scroll"><table>
+<tr><th style="width:88px">Met</th><th style="width:34%">Criterion</th><th>Open points</th></tr>
+{% for c in run.release.criteria %}<tr><td><span class="v {{ 'passed' if c.met else 'failed' }}">{{ 'yes' if c.met else 'no' }}</span></td><td>{{ c.name }}</td>
+<td>{% for text in c.open[:20] %}<div>{{ text }}</div>{% endfor %}{% if c.open|length > 20 %}<div class="soft">and {{ c.open|length - 20 }} more, see result.json</div>{% endif %}
+{% for text in c.accepted %}<div class="soft">Deviation: {{ text }}</div>{% endfor %}</td></tr>{% endfor %}
+</table></div>
 {% endif %}
 
 {% if wrong %}
@@ -96,6 +110,26 @@
 {% for t in run.tests if t.component == short %}{{ entry(t, 't-' ~ t.key) }}{% endfor %}
 {% endfor %}
 
+{% if run.requirements %}
+<h2 id="requirements">Requirements</h2>
+<div class="legend">{% for state in ('passed', 'failed', 'open', 'no test') if covered[state] %}<span><b>{{ covered[state] }}</b> {{ state }}</span>{% endfor %}<span class="soft"><b>{{ run.requirements|length }}</b> in total</span></div>
+<div class="card scroll" style="margin-top:10px"><table>
+<tr><th>Result</th><th>Requirement</th><th>ASIL</th><th>Title</th><th>Tests</th></tr>
+{% for r in run.requirements %}{% set place = r.id|link(run.links) %}
+<tr><td><span class="v {{ r.state if r.state in ('passed', 'failed') else 'error' if r.state == 'no test' }}">{{ r.state }}</span></td>
+<td class="num">{% if place %}<a href="{{ place }}">{{ r.id }}</a>{% else %}{{ r.id }}{% endif %}</td><td>{{ r.asil }}</td><td>{{ r.title }}</td>
+<td>{% for key, state in r.tests.items() %}<div><code>{{ key }}</code> <span class="soft">{{ state }}</span></div>{% endfor %}</td></tr>{% endfor %}
+</table></div>
+{% endif %}
+
+{% if deviating %}
+<h2>Different from the shared tests</h2>
+<div class="card scroll"><table>
+<tr><th style="width:88px">Result</th><th>Test</th><th>Why</th></tr>
+{% for t in deviating %}<tr><td>{{ verdict(t.verdict) }}</td><td><code>{{ t.key }}</code> {{ t.title }}</td><td>{{ t.reason if t.verdict == 'skipped' else '' }}{% for a in t.adjusted %}<div>{{ a }}</div>{% endfor %}</td></tr>{% endfor %}
+</table></div>
+{% endif %}
+
 {% if run.layers %}
 <h2>Layers</h2>
 <div class="card scroll"><table>
@@ -105,6 +139,24 @@
 <tr><td>{{ x.name }}</td><td class="num">{{ x.version }}</td><td>{{ x.team }}</td><td class="r num">{{ mine|length }}</td>
 <td class="r num">{{ mine|selectattr('verdict', 'in', ['failed', 'error'])|list|length }}</td></tr>
 {% endfor %}
+</table></div>
+{% endif %}
+
+{% if run.supply %}
+<h2>Supply during the run</h2>
+<div class="card" style="padding:2px 14px 10px">
+{% for m in run.supply %}<h3>{{ m.name[0]|upper }}{{ m.name[1:] }}: {{ '%.3g'|format(m.value) }} {{ m.unit }}{% if m.high is not none %}, switched off above {{ m.high }} {{ m.unit }}{% endif %}</h3>
+{% if m is curve %}{{ m|curve }}{% endif %}
+{% endfor %}
+</div>
+{% endif %}
+
+{% if run.equipment %}
+<h2>Equipment</h2>
+<div class="card scroll"><table>
+<tr><th>Device</th><th>Product</th><th>Serial number</th><th>Certificate</th><th>Calibrated until</th></tr>
+{% for e in run.equipment %}<tr><td>{{ e.name }}</td><td>{{ e.about }}</td><td>{{ e.serial }}</td><td>{{ e.certificate }}</td>
+<td class="num">{% if not e.calibrated_until %}<span class="soft">not needed</span>{% elif e.valid %}{{ e.calibrated_until }}{% else %}<span class="v failed">ended {{ e.calibrated_until }}</span>{% endif %}</td></tr>{% endfor %}
 </table></div>
 {% endif %}
 

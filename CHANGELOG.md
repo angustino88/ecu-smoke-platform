@@ -16,6 +16,41 @@
 - `reference_links`: the IDs of requirements lead to codebeamer, DOORS or your documents
 - A failure shows the team that keeps the test
 
+**Before a release**, see `docs/release.md`
+
+- Requirements as a CSV export of codebeamer, DOORS or Excel, with ASIL. `ecu-smoke trace` and the page **Requirements** show
+  those without a test
+- Release criteria of a project: every test has a result, every requirement has passed, tests are approved, the bench is
+  calibrated, real hardware. Accepted deviations with reason, name and last day. `ecu-smoke run --release` for a pipeline
+- A test says its method, how it was derived, and whether it is approved. `ecu-smoke lint` checks the test cases themselves
+- The report and the test specification show all of this, with the Git commit of the tests and the calibration of the bench
+
+**Pins, peripherals and CAN**, see `docs/peripherals.md`
+
+- **Corrected:** CAN FD frames were always sent with the slow bit rate, also with `data_bitrate`. This counts for the other ECUs,
+  for UDS and for `can.send`
+- `io.pwm` and `io.pwm_expect` for PWM signals and speed sensors, with the counters of NI devices
+- Analog lines with factor, offset and unit
+- Driver `scpi-io` for multimeters, electronic loads and generators. Their commands are in the bench file
+- `can.errors` counts error frames. After a failure, the report shows those of the last 10 s
+- `can.send` can send a classic frame on a bus with CAN FD
+- `data_bitrate` without `fd: true` is now an error of the bench file
+- The simulated ECU has pins, an ADC and timers, which can be broken too
+
+**Control of the hardware**, see `docs/bench-setup.md`
+
+- **Corrected:** each command to a supply on a raw socket or Telnet waited 40 ms for the one before
+- **Corrected:** if a supply could not be switched off at the end of a run, nobody heard about it. Now it is connected again for
+  that, and otherwise report, command line and server say that the bench is not safe
+- `trip_current` switches the ECU off when it takes too much current, and blocks the bench on the server
+- `safety` in the bench file: lines that must never be active together, and the longest time for a line
+- `supply.csv` and the report show voltage and current over the whole run
+- A supply, IO device or debugger that was lost is connected again before the next test
+- `self_test` in the bench file and `ecu-smoke check --self-test` show that relays and cables work
+- `power.profile` for the start of an engine and other voltages over time, and `can.gap` for the longest pause of a message
+- `power.on` waits until 200 ms have passed since `power.off`. Without it, an ECU can keep its RAM and not start again
+- Two lines with the same name in one bench file are now an error
+
 **Test framework**
 
 - `each` runs steps once for each entry of a list, with `${item.value}`. The platform tests use it to check a signal with

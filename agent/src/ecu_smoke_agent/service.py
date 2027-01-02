@@ -243,7 +243,13 @@ class _Run:
                 while self._waiting and not self._gone:
                     self._last = 0
                     self.sync()
-                names = ["report.html", "result.json", "junit.xml", "measurements.csv"]
+                names = [
+                    "report.html",
+                    "result.json",
+                    "junit.xml",
+                    "measurements.csv",
+                    "supply.csv",
+                ]
                 files = [self.folder / name for name in [*names, "run.log", "worker.log"]]
                 for file in [*files, *self.folder.glob("*.blf")]:
                     if file.exists() and file.stat().st_size:

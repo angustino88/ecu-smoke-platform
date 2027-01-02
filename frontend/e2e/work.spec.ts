@@ -273,3 +273,23 @@ test('all of the menu fits on a low screen, and on a phone it closes after a cho
   await expect(page.locator('.side.open')).toHaveCount(0)
   await expect(page.locator('.bench.chosen')).toBeInViewport()
 })
+
+test('what is still open before a release', async ({ page }) => {
+  await page.goto(RUN)
+  await expect(page.getByRole('heading', { name: 'The release criteria are not met: 1 of 2 open' })).toBeVisible()
+  await page.getByText('1 accepted with a deviation').click()
+  await expect(page.getByText('RES-002: not set up. The stacks come with the next release')).toBeVisible()
+  await page.goto(`${PROJECT}/coverage?show=none`)
+  await expect(page.getByText('DEMO-SWR-018')).toBeVisible()
+  await expect(page.getByText('ASIL B')).toBeVisible()
+  await expect(page.getByText('No test', { exact: true })).toBeVisible()
+})
+
+test('the method of a test is a choice and not a text', async ({ page, sent }) => {
+  await page.goto(`${PROJECT}/tests/new?copy=COM-001`)
+  await page.getByRole('textbox', { name: /^ID / }).fill('OWN-001')
+  await page.getByLabel('Fault injection').check()
+  await page.getByLabel('Boundary values').check()
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect.poll(() => sent.find((s) => s.method === 'PUT')?.body).toMatchObject({ content: { methods: ['fault-injection'], design: ['boundary-values'] } })
+})

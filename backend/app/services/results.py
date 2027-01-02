@@ -5,7 +5,9 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from typing import Any
 
-from ecu_smoke.spec.adjust import adjusted
+from ecu_smoke.engine.plan import PlannedTest as Planned
+from ecu_smoke.errors import SmokeError
+from ecu_smoke.spec import trace
 from ecu_smoke.spec.links import link
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -379,8 +381,13 @@ def _busy(s: Session, since: datetime, now: datetime) -> list[dict[str, Any]]:
 
 
 def coverage(s: Session, project: str) -> dict[str, Any]:
-    """Which requirement is checked by which test, and with what result"""
+    """Which requirement is checked by which test, and with what result. With a file of
+    requirements, also those without any test are here."""
     planner = documents.planner(s, assets.current(s), project)
+    try:
+        known, problem = trace.load(planner.project), ""
+    except SmokeError as error:  # the results are worth seeing all the same
+        known, problem = {}, str(error).rpartition("/")[2]
     newest = (
         select(func.max(RunTest.run_id), RunTest.test)
         .join(Run, Run.id == RunTest.run_id)
@@ -388,33 +395,59 @@ def coverage(s: Session, project: str) -> dict[str, Any]:
         .group_by(RunTest.test)
     )
     runs = {test: run_id for run_id, test in s.execute(newest)}
-    verdicts: dict[tuple[int, str], set[str]] = defaultdict(set)
+    verdicts: dict[tuple[int, str], dict[str, str]] = defaultdict(dict)
     query = select(RunTest).where(RunTest.run_id.in_(set(runs.values())))
     for t in s.scalars(query):
-        verdicts[t.run_id, t.test].add(t.verdict)
+        verdicts[t.run_id, t.test][t.row] = t.verdict
+    rows: dict[str, list[Planned]] = defaultdict(list)
+    for planned in planner.plan():
+        rows[planned.test.id].append(planned)
     order = ["failed", "error", "canceled", "not run", "passed", "not set up", "skipped"]
-    references: dict[str, list[dict[str, Any]]] = {}
+    references: dict[str, list[dict[str, Any]]] = {name: [] for name in known}
     without = []
-    for test in planner.tests.tests.values():
-        run_id = runs.get(test.id)
-        rows = verdicts.get((run_id, test.id), set()) if run_id else set()
-        entry = {
-            "id": test.id,
-            "title": test.title,
-            "component": test.component,
-            "verdict": next((v for v in order if v in rows), None),
-            "run": run_id,
-        }
-        found = adjusted(test, planner.project).test.references
-        for reference in found:
-            references.setdefault(reference, []).append(entry)
-        if not found:
-            without.append(entry)
+    for id, planned_rows in rows.items():
+        run_id = runs.get(id)
+        found = verdicts.get((run_id, id), {}) if run_id else {}
+
+        def entry(row: str | None, test=planned_rows[0].test, run_id=run_id, found=found):
+            """`row` None: the whole test, with the worst of its rows"""
+            seen = found.values() if row is None else [found[row]] if row in found else []
+            return {
+                "id": test.id,
+                "row": row or "",
+                "title": test.title,
+                "component": test.component,
+                "verdict": next((v for v in order if v in seen), None),
+                "run": run_id,
+            }
+
+        named = [planned.test.references for planned in planned_rows]
+        shared = [name for name in named[0] if all(name in names for names in named)]
+        for reference in shared:
+            references.setdefault(reference, []).append(entry(None))
+        for planned in planned_rows:  # a project can give a reference to only one row
+            for reference in planned.test.references:
+                if reference not in shared:
+                    references.setdefault(reference, []).append(entry(planned.row))
+        if not any(named):
+            without.append(entry(None))
     links = planner.project.reference_links
+    patterns = [source.ids for source in planner.project.requirements.values()]
     return {
         "references": [
-            {"name": name, "link": link(name, links), "tests": references[name]}
+            {
+                "name": name,
+                "link": link(name, links),
+                "title": known[name].title if name in known else "",
+                "asil": known[name].asil if name in known else "",
+                # A name that looks like one of the file, but is not in it
+                "unknown": bool(known)
+                and name not in known
+                and any(trace.fits(pattern, name) for pattern in patterns),
+                "tests": references[name],
+            }
             for name in sorted(references)
         ],
         "without": without,
+        "problem": problem,
     }

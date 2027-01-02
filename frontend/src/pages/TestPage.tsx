@@ -74,6 +74,10 @@ function Detail({ id, test, onEdit }: { id: string; test: TestDetail; onEdit: ()
       {(test.results[0]?.owner || test.team) && <Fact name="Owner">{test.results[0]?.owner || test.team}</Fact>}
       {content.for_each && <Fact name="One result for each row of"><a href={`${inProject(project, 'data')}?tab=lists&list=${e(content.for_each)}`}>{content.for_each}</a></Fact>}
       {test.references.length ? <Fact name="Requirements"><References of={test.references} links={test.links} /></Fact> : null}
+      {content.methods?.length ? <Fact name="Method">{content.methods.map((m) => METHODS[m] ?? m).join(', ')}</Fact> : null}
+      {content.design?.length ? <Fact name="Derived by">{content.design.map((d) => DESIGN[d] ?? d).join(', ')}</Fact> : null}
+      {/* A test of the web page has no review in Git, so the release criteria never count it as approved */}
+      <Fact name="Status">{content.status === 'approved' && !web ? 'Approved' : 'Draft'}</Fact>
       {content.tags?.length ? <Fact name="Tags"><span className="row">{content.tags.map((t) => <Tag key={t}>{t}</Tag>)}</span></Fact> : null}
     </dl></Panel>
     <Tabs value={tab} onChange={(next) => setQuery({ tab: next === 'specification' ? null : next })} items={[
@@ -89,6 +93,19 @@ function Detail({ id, test, onEdit }: { id: string; test: TestDetail; onEdit: ()
     {versions && <Versions kind="test" project={project} name={id} onClose={() => setVersions(false)} onUse={() => { setVersions(false); onEdit() }} />}
   </Page>
 }
+
+/** The words of the framework, see `Method` and `Design` there */
+const METHODS: Record<string, string> = { requirements: 'Requirements-based', interface: 'Interface', 'fault-injection': 'Fault injection', 'resource-usage': 'Resource usage' }
+const DESIGN: Record<string, string> = {
+  'requirements-analysis': 'Analysis of requirements', 'equivalence-classes': 'Equivalence classes', 'boundary-values': 'Boundary values',
+  'error-guessing': 'Error guessing', 'functional-dependencies': 'Functional dependencies', 'operational-use-cases': 'Operational use cases',
+}
+
+/** Several of a few words */
+const Several = ({ label, of, value = [], onChange }: { label: string; of: Record<string, string>; value?: string[]; onChange: (value: string[] | undefined) => void }) =>
+  <fieldset className="several"><legend>{label}</legend><div className="row">{Object.entries(of).map(([key, name]) => <label key={key} className="row">
+    <input type="checkbox" checked={value.includes(key)} onChange={(event) => { const next = event.target.checked ? [...value, key] : value.filter((v) => v !== key); onChange(next.length ? next : undefined) }} />{name}
+  </label>)}</div></fieldset>
 
 /** The tool of the requirements keeps them. Here is only the way to it. */
 const References = ({ of, links }: { of: string[]; links: Record<string, string> }) => {
@@ -205,6 +222,8 @@ function Editor({ content: start, version, onClose }: { content: TestContent; ve
             <Field label="Owner" hint="Who knows this test"><input value={content.owner ?? ''} onChange={(event) => set({ owner: event.target.value || undefined })} /></Field>
             <Field label="Tags" hint="Small letters, with a comma: nightly, power"><Words value={content.tags} onChange={(tags) => set({ tags })} /></Field>
           </div>
+          <Several label="Test method" of={METHODS} value={content.methods} onChange={(methods) => set({ methods })} />
+          <Several label="How the test case was derived" of={DESIGN} value={content.design} onChange={(design) => set({ design })} />
           <Field label="Why this test exists"><textarea rows={2} value={content.objective ?? ''} onChange={(event) => set({ objective: event.target.value || undefined })} /></Field>
         </div></Panel>
         <Panel title="Before the test" about="If this fails, the result is Error and not Failed">{steps('setup')}</Panel>

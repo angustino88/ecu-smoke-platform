@@ -30,6 +30,13 @@ variables:
   Fault_Motor_Current: 0       # what the monitors have found, before it gets to the fault memory
   Fault_Speed_High: 0
   Supply_Voltage: 0
+  Door_Switch: 0
+  Temperature_Raw: 0           # mV at the ADC
+  Fan_Duty: 0                  # %
+  Wheel_Duty: 0
+  Wheel_Frequency: 0           # Hz
+  Spi_Errors: 0                # of the driver, since the start
+  Adc_Errors: 0
 
 received:
   VehicleSpeed:
@@ -39,6 +46,13 @@ received:
 sent:
   BodyStatus: [{signal: DoorState, variable: Door_State}]
   LightStatus: [{signal: LowBeam, variable: Low_Beam}]
+
+pins:                            # the names are those of the lines in the bench file
+  DOOR_SWITCH: {input: Door_Switch}
+  LOW_BEAM: {output: Low_Beam}
+  TEMPERATURE: {input: Temperature_Raw, factor: 1000}
+  FAN: {output: Fan_Duty, frequency: 200}
+  WHEEL: {input: Wheel_Duty, frequency_input: Wheel_Frequency}
 
 identifiers:
   0xF195: {text: 1.4.2}
